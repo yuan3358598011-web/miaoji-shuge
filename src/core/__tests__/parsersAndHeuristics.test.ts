@@ -1,0 +1,127 @@
+import { describe, expect, it } from 'vitest';
+import JSZip from 'jszip';
+import { parseObsidianMarkdown, exportBookToObsidianMarkdown } from '../connectors/obsidianConnector';
+import { parseMubuHtml, parseMubuOpml } from '../connectors/mubuConnector';
+import { parseEpubBuffer, parsePptxBuffer } from '../parsers/documentParser';
+import { runOfflineRuleHighlight } from '../highlighters/ruleHighlighter';
+
+describe('8-Format Parsers, Connectors & Offline Heuristics', () => {
+  it('parses Obsidian markdown preserving ==highlights==, #tags, tables, and LaTeX math', () => {
+    const md = `---
+title: 信息论基础
+tags: [数学, 考研]
+---
+# 第一章 香农熵
+信息熵的核心是==不确定性的度量==，单位通常为比特。
+
+| 符号 | 含义 |
+| --- | --- |
+| H(X) | 信息熵 |
+
+$$
+H(X) = -\\sum p_i \\log_2 p_i
+$$
+`;
+    const parsed = parseObsidianMarkdown(md, 'entropy.md');
+    expect(parsed.title).toBe('信息论基础');
+    expect(parsed.origin).toBe('obsidian');
+    expect(parsed.tags).toContain('数学');
+    expect(parsed.highlights.map((h) => h.text)).toContain('不确定性的度量');
+    const allBlocks = parsed.chapters.flatMap((c) => c.blocks);
+    expect(allBlocks.some((b) => b.type === 'table')).toBe(true);
+    expect(allBlocks.some((b) => b.type === 'math')).toBe(true);
+
+    // Bidirectional Obsidian export restores ==highlights==
+    const ch = { ...parsed.chapters[0], bookId: 'b1' };
+    const hls = parsed.highlights.map((h) => ({ ...h, bookId: 'b1' }));
+    const exported = exportBookToObsidianMarkdown(
+      {
+        id: 'b1',
+        title: parsed.title,
+        tags: parsed.tags,
+        origin: 'obsidian',
+        primaryFormat: 'md',
+        coverVariant: 'ivory',
+        sourceBlobIds: [],
+        chapterCount: 1,
+        highlightCount: hls.length,
+        lastOpenedAt: 1000,
+        progressPct: 0,
+        createdAt: 1000,
+        updatedAt: 1000,
+      },
+      [ch],
+      hls,
+      []
+    );
+    expect(exported).toContain('==不确定性的度量==');
+  });
+
+  it('converts Mubu HTML color/highlight spans into Highlights and parses OPML hierarchy', () => {
+    const html = `<html><head><title>微观经济学</title></head><body>
+      <h1>第一章 供给与需求</h1>
+      <p>价格机制的核心作用在于<span style="color:#d93025">自发调节资源配置</span>，并形成<mark>均衡价格</mark>。</p>
+    </body></html>`;
+    const bundle = parseMubuHtml(html, 'econ.html', 'mubu');
+    expect(bundle.origin).toBe('mubu');
+    expect(bundle.highlights.map((h) => h.text)).toEqual(
+      expect.arrayContaining(['自发调节资源配置', '均衡价格'])
+    );
+
+    const opml = `<?xml version="1.0" encoding="UTF-8"?><opml version="2.0"><head><title>法理学</title></head><body><outline text="法律渊源"><outline text="成文法" _note="宪法、法律、法规" /></outline></body></opml>`;
+    const opmlBundle = parseMubuOpml(opml, 'law.opml');
+    expect(opmlBundle.title).toBe('法理学');
+    expect(opmlBundle.chapters[0].structuredNoteMd).toContain('成文法');
+  });
+
+  it('parses offline PPTX and EPUB zip fixtures', async () => {
+    const pptZip = new JSZip();
+    pptZip.file(
+      'ppt/slides/slide1.xml',
+      `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>操作系统进程调度</a:t></a:r></a:p><a:p><a:r><a:t>时间片轮转适合交互式系统</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`
+    );
+    const pptBuf = await pptZip.generateAsync({ type: 'arraybuffer' });
+    const pptParsed = await parsePptxBuffer(pptBuf, 'os.pptx');
+    expect(pptParsed.chapters[0].title).toContain('操作系统进程调度');
+
+    const epubZip = new JSZip();
+    epubZip.file(
+      'META-INF/container.xml',
+      `<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`
+    );
+    epubZip.file(
+      'OEBPS/content.opf',
+      `<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>心理学导论</dc:title></metadata><manifest><item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="ch1"/></spine></package>`
+    );
+    epubZip.file('OEBPS/ch1.xhtml', `<html><body><h1>记忆的三级加工</h1><p>工作记忆容量有限，通常为7加减2个组块。</p></body></html>`);
+    const epubBuf = await epubZip.generateAsync({ type: 'arraybuffer' });
+    const epubParsed = await parseEpubBuffer(epubBuf, 'psy.epub');
+    expect(epubParsed.title).toBe('心理学导论');
+    expect(epubParsed.chapters.length).toBe(1);
+  });
+
+  it('extracts Chinese exam-pattern highlights and flashcards without any API key', () => {
+    const res = runOfflineRuleHighlight(
+      'b1',
+      {
+        id: 'c1',
+        bookId: 'b1',
+        title: '传播效果',
+        order: 0,
+        sourceFileName: 'a.txt',
+        sourceFormat: 'txt',
+        blocks: [{
+          id: 'blk1',
+          type: 'paragraph',
+          text: '议程设置理论的核心是“大众传媒决定公众想什么”。该理论包括认知层面的显著性转移，详见《传播学教程》。',
+        }],
+        structuredNoteMd: '',
+        createdAt: 1000,
+      },
+      'high'
+    );
+    expect(res.highlights.length).toBeGreaterThanOrEqual(2);
+    expect(res.flashcards.length).toBe(res.highlights.length);
+    expect(res.structuredNoteMd).toContain('议程设置理论');
+  });
+});

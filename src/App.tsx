@@ -1,0 +1,812 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import type {
+  AiProviderConfig,
+  AiUsageLedger,
+  AppSettings,
+  BentoWidgetConfig,
+  Book,
+  Chapter,
+  DiagnosticSnapshot,
+  Flashcard,
+  FsrsRating,
+  Highlight,
+  HighlightDensity,
+  ReviewLog,
+  SkillPackage,
+  StudySessionSlice,
+} from './core/domain/types';
+import { DEFAULT_SETTINGS } from './core/domain/types';
+import {
+  db,
+  deleteBookCascade,
+  getSettings,
+  readBinaryBlob,
+  refreshBookCounts,
+  saveBinaryBlob,
+  updateSettings,
+} from './core/storage/db';
+import { ensureStarterData } from './core/seed';
+import { detectSourceFormat, parseUploadedFile } from './core/parsers/documentParser';
+import { runOfflineRuleHighlight } from './core/highlighters/ruleHighlighter';
+import { applyFsrsRating, filterDueQueue } from './core/memory/fsrs';
+import { runAiBatchForChapters, type ChapterRunProgress } from './core/ai/aiPipeline';
+import { fetchMubuByShareOrToken } from './core/connectors/mubuConnector';
+import { exportBookToObsidianMarkdown } from './core/connectors/obsidianConnector';
+import {
+  exportSnapshotFromDb,
+  importSnapshotIntoDb,
+  packRembookArchive,
+  unpackRembookArchive,
+  WebDavTransport,
+} from './core/sync/syncTransport';
+import { buildOfflineDiagnostics } from './core/analytics/studyTelemetry';
+import { LiquidGlassNav, type MainTab } from './components/ui/LiquidGlassNav';
+import { BookshelfPage } from './components/bookshelf/BookshelfPage';
+import { ImportSheet } from './components/bookshelf/ImportSheet';
+import { ReaderView } from './components/reader/ReaderView';
+import { StudyPage } from './components/study/StudyPage';
+import { FlashcardSession } from './components/study/FlashcardSession';
+import { SettingsPage } from './components/settings/SettingsPage';
+
+function todayDateKey(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const COVER_VARIANTS: Book['coverVariant'][] = ['ivory', 'linen', 'stone', 'mist', 'slate'];
+
+export const App: React.FC = () => {
+  const [ready, setReady] = useState(false);
+  const [activeTab, setActiveTab] = useState<MainTab>('bookshelf');
+
+  const [books, setBooks] = useState<Book[]>([]);
+  const [chapters, setChapters] = useState<Chapter[]>([]);
+  const [highlights, setHighlights] = useState<Highlight[]>([]);
+  const [flashcards, setFlashcards] = useState<Flashcard[]>([]);
+  const [studySlices, setStudySlices] = useState<StudySessionSlice[]>([]);
+  const [reviewLogs, setReviewLogs] = useState<ReviewLog[]>([]);
+  const [skills, setSkills] = useState<SkillPackage[]>([]);
+  const [providers, setProviders] = useState<AiProviderConfig[]>([]);
+  const [todayUsage, setTodayUsage] = useState<AiUsageLedger | null>(null);
+  const [diagnostics, setDiagnostics] = useState<DiagnosticSnapshot | null>(null);
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [coverUrls, setCoverUrls] = useState<Record<string, string>>({});
+
+  // Overlay states
+  const [importOpen, setImportOpen] = useState(false);
+  const [importTargetBookId, setImportTargetBookId] = useState<string | undefined>(undefined);
+  const [readerState, setReaderState] = useState<{
+    bookId: string;
+    chapterId?: string;
+    reciteMode?: boolean;
+  } | null>(null);
+  const [flashcardQueue, setFlashcardQueue] = useState<Flashcard[] | null>(null);
+  const [isRefreshingDiag, setIsRefreshingDiag] = useState(false);
+
+  const reloadAll = useCallback(async () => {
+    const [
+      bks,
+      chs,
+      hls,
+      fcs,
+      sls,
+      logs,
+      sks,
+      provs,
+      usage,
+      diag,
+      st,
+    ] = await Promise.all([
+      db.books.toArray(),
+      db.chapters.toArray(),
+      db.highlights.toArray(),
+      db.flashcards.toArray(),
+      db.studySlices.toArray(),
+      db.reviewLogs.toArray(),
+      db.skills.toArray(),
+      db.providers.toArray(),
+      db.aiUsage.get(todayDateKey()),
+      db.diagnostics.get('latest'),
+      getSettings(db),
+    ]);
+
+    setBooks(bks);
+    setChapters(chs);
+    setHighlights(hls);
+    setFlashcards(fcs);
+    setStudySlices(sls);
+    setReviewLogs(logs);
+    setSkills(sks);
+    setProviders(provs);
+    setTodayUsage(usage ?? null);
+    setSettings(st);
+    setDiagnostics(diag ?? buildOfflineDiagnostics(bks, fcs, sls, logs));
+
+    // Load custom cover object URLs
+    const nextCovers: Record<string, string> = {};
+    for (const b of bks) {
+      if (b.customCoverBlobId) {
+        const blob = await readBinaryBlob(b.customCoverBlobId, db);
+        if (blob && blob.data.byteLength > 0) {
+          nextCovers[b.id] = URL.createObjectURL(new Blob([blob.data], { type: blob.mimeType }));
+        }
+      }
+    }
+    setCoverUrls((prev) => {
+      Object.values(prev).forEach((u) => URL.revokeObjectURL(u));
+      return nextCovers;
+    });
+  }, []);
+
+  useEffect(() => {
+    void ensureStarterData()
+      .then(() => reloadAll())
+      .finally(() => setReady(true));
+  }, [reloadAll]);
+
+  // Sync theme to document.documentElement.dataset.theme
+  useEffect(() => {
+    const applyTheme = () => {
+      const prefersDark =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+      const effectiveTheme =
+        settings.followSystemDark && prefersDark ? 'apple-obsidian' : settings.theme;
+      document.documentElement.dataset.theme = effectiveTheme;
+    };
+    applyTheme();
+    if (!settings.followSystemDark || typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const handler = () => applyTheme();
+    mq.addEventListener?.('change', handler);
+    return () => mq.removeEventListener?.('change', handler);
+  }, [settings.theme, settings.followSystemDark]);
+
+  const activeProvider = useMemo(
+    () => providers.find((p) => p.isActive) ?? providers[0],
+    [providers]
+  );
+
+  const handleUpdateSettings = useCallback(async (patch: Partial<AppSettings>) => {
+    const next = await updateSettings(patch, db);
+    setSettings(next);
+  }, []);
+
+  const handleImportFiles = useCallback(
+    async (
+      files: File[],
+      options: { targetBookId?: string; autoHighlight: boolean; density: HighlightDensity }
+    ) => {
+      const now = Date.now();
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i];
+        const parsed = await parseUploadedFile(file);
+        const buf = await file.arrayBuffer();
+        const sourceBlobId = `blob-${now}-${i}-${Math.random().toString(36).slice(2, 7)}`;
+        await saveBinaryBlob(sourceBlobId, file.name, file.type || 'application/octet-stream', buf, db);
+
+        for (const emb of parsed.embeddedBlobs) {
+          await saveBinaryBlob(emb.id, emb.name, emb.mimeType, emb.data, db);
+        }
+
+        let targetBookId = options.targetBookId;
+        if (!targetBookId) {
+          targetBookId = `book-${now}-${i}-${Math.random().toString(36).slice(2, 7)}`;
+          const newBook: Book = {
+            id: targetBookId,
+            title: parsed.title,
+            tags: parsed.origin === 'mubu' ? ['幕布'] : parsed.origin === 'obsidian' ? ['Obsidian'] : [],
+            origin: parsed.origin,
+            primaryFormat: detectSourceFormat(file.name) ?? 'txt',
+            coverVariant: COVER_VARIANTS[(books.length + i) % COVER_VARIANTS.length],
+            sourceBlobIds: [sourceBlobId],
+            chapterCount: parsed.chapters.length,
+            highlightCount: 0,
+            lastOpenedAt: now,
+            progressPct: 0,
+            createdAt: now,
+            updatedAt: now,
+          };
+          await db.books.put(newBook);
+        } else {
+          const existing = await db.books.get(targetBookId);
+          if (existing) {
+            await db.books.put({
+              ...existing,
+              sourceBlobIds: [...existing.sourceBlobIds, sourceBlobId],
+              updatedAt: now,
+            });
+          }
+        }
+
+        const existingChCount = await db.chapters.where('bookId').equals(targetBookId).count();
+        for (let cIdx = 0; cIdx < parsed.chapters.length; cIdx += 1) {
+          const ch = parsed.chapters[cIdx];
+          const chId = `ch-${now}-${i}-${cIdx}-${Math.random().toString(36).slice(2, 6)}`;
+          const chapterRow: Chapter = {
+            id: chId,
+            bookId: targetBookId,
+            title: ch.title,
+            order: existingChCount + cIdx,
+            sourceFileName: file.name,
+            sourceFormat: detectSourceFormat(file.name) ?? 'txt',
+            blocks: ch.blocks,
+            structuredNoteMd: ch.structuredNoteMd,
+            isScannedNoTextLayer: ch.isScannedNoTextLayer,
+            createdAt: now,
+          };
+          await db.chapters.put(chapterRow);
+
+          if (options.autoHighlight) {
+            const res = runOfflineRuleHighlight(targetBookId, chapterRow, options.density);
+            if (res.highlights.length > 0) {
+              await db.highlights.bulkPut(res.highlights);
+            }
+          }
+        }
+
+        await refreshBookCounts(targetBookId, db);
+      }
+      await reloadAll();
+    },
+    [books.length, reloadAll]
+  );
+
+  const handleImportMubuShare = useCallback(
+    async (shareUrl: string, options: { targetBookId?: string }) => {
+      const parsed = await fetchMubuByShareOrToken({
+        shareUrl,
+        token: settings.mubuToken,
+        proxyBase: settings.mubuShareProxy,
+      });
+      const now = Date.now();
+      let targetBookId = options.targetBookId;
+      if (!targetBookId) {
+        targetBookId = `book-mubu-${now}`;
+        await db.books.put({
+          id: targetBookId,
+          title: parsed.title,
+          tags: ['幕布'],
+          origin: 'mubu',
+          primaryFormat: 'html',
+          coverVariant: 'linen',
+          sourceBlobIds: [],
+          chapterCount: parsed.chapters.length,
+          highlightCount: 0,
+          lastOpenedAt: now,
+          progressPct: 0,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+      const existingChCount = await db.chapters.where('bookId').equals(targetBookId).count();
+      for (let idx = 0; idx < parsed.chapters.length; idx += 1) {
+        const ch = parsed.chapters[idx];
+        const chapterRow: Chapter = {
+          id: `ch-mubu-${now}-${idx}`,
+          bookId: targetBookId,
+          title: ch.title,
+          order: existingChCount + idx,
+          sourceFileName: 'mubu-share.html',
+          sourceFormat: 'html',
+          blocks: ch.blocks,
+          structuredNoteMd: ch.structuredNoteMd,
+          createdAt: now,
+        };
+        await db.chapters.put(chapterRow);
+        const res = runOfflineRuleHighlight(targetBookId, chapterRow, settings.highlightDensity);
+        if (res.highlights.length > 0) await db.highlights.bulkPut(res.highlights);
+      }
+      await refreshBookCounts(targetBookId, db);
+      await reloadAll();
+    },
+    [reloadAll, settings.highlightDensity, settings.mubuShareProxy, settings.mubuToken]
+  );
+
+  const handleDeleteBook = useCallback(
+    async (bookId: string) => {
+      await deleteBookCascade(bookId, db);
+      await reloadAll();
+    },
+    [reloadAll]
+  );
+
+  const handleUpdateCoverVariant = useCallback(
+    async (bookId: string, variant: Book['coverVariant']) => {
+      const b = await db.books.get(bookId);
+      if (!b) return;
+      await db.books.put({ ...b, coverVariant: variant, updatedAt: Date.now() });
+      await reloadAll();
+    },
+    [reloadAll]
+  );
+
+  const handleUploadCustomCover = useCallback(
+    async (bookId: string, file: File) => {
+      const b = await db.books.get(bookId);
+      if (!b) return;
+      const buf = await file.arrayBuffer();
+      const blobId = `cover-${bookId}-${Date.now()}`;
+      await saveBinaryBlob(blobId, file.name, file.type || 'image/jpeg', buf, db);
+      await db.books.put({ ...b, customCoverBlobId: blobId, updatedAt: Date.now() });
+      await reloadAll();
+    },
+    [reloadAll]
+  );
+
+  const handleExportObsidian = useCallback(
+    async (book: Book) => {
+      const bookChapters = chapters
+        .filter((c) => c.bookId === book.id)
+        .sort((a, b) => a.order - b.order);
+      const bookHighlights = highlights.filter((h) => h.bookId === book.id);
+      const bookCards = flashcards.filter((f) => f.bookId === book.id);
+      const md = exportBookToObsidianMarkdown(book, bookChapters, bookHighlights, bookCards);
+      downloadBlob(new Blob([md], { type: 'text/markdown;charset=utf-8' }), `${book.title}.md`);
+    },
+    [chapters, flashcards, highlights]
+  );
+
+  const handleAddManualHighlight = useCallback(
+    async (chapterId: string, blockId: string, text: string, startOffset: number, endOffset: number) => {
+      const ch = chapters.find((c) => c.id === chapterId);
+      if (!ch) return;
+      const hl: Highlight = {
+        id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        bookId: ch.bookId,
+        chapterId,
+        blockId,
+        text,
+        startOffset,
+        endOffset,
+        source: 'manual',
+        createdAt: Date.now(),
+      };
+      await db.highlights.put(hl);
+      await refreshBookCounts(ch.bookId, db);
+      await reloadAll();
+    },
+    [chapters, reloadAll]
+  );
+
+  const handleRemoveHighlight = useCallback(
+    async (highlightId: string) => {
+      const hl = await db.highlights.get(highlightId);
+      await db.highlights.delete(highlightId);
+      if (hl) await refreshBookCounts(hl.bookId, db);
+      await reloadAll();
+    },
+    [reloadAll]
+  );
+
+  const handleCreateFlashcardFromText = useCallback(
+    async (chapterId: string, front: string, back: string) => {
+      const ch = chapters.find((c) => c.id === chapterId);
+      if (!ch) return;
+      const now = Date.now();
+      const card: Flashcard = {
+        id: `fc-${now}-${Math.random().toString(36).slice(2, 6)}`,
+        bookId: ch.bookId,
+        chapterId,
+        kind: 'cloze',
+        front,
+        back,
+        stability: 1.5,
+        difficulty: 5,
+        elapsedDays: 0,
+        scheduledDays: 0,
+        reps: 0,
+        lapses: 0,
+        state: 'new',
+        dueAt: now,
+        createdAt: now,
+      };
+      await db.flashcards.put(card);
+      await reloadAll();
+    },
+    [chapters, reloadAll]
+  );
+
+  const handleRunRuleHighlight = useCallback(
+    async (chapter: Chapter, density: HighlightDensity) => {
+      const res = runOfflineRuleHighlight(chapter.bookId, chapter, density);
+      if (res.highlights.length > 0) {
+        await db.highlights.bulkPut(res.highlights);
+        await refreshBookCounts(chapter.bookId, db);
+        await reloadAll();
+      }
+    },
+    [reloadAll]
+  );
+
+  const handleRunAiOrganize = useCallback(
+    async (
+      targetChapters: Chapter[],
+      skill: SkillPackage,
+      onProgress: (states: ChapterRunProgress[]) => void
+    ) => {
+      if (!activeProvider) {
+        throw new Error('请先在「我的」页面配置 AI 模型引擎');
+      }
+      const res = await runAiBatchForChapters({
+        bookId: targetChapters[0]?.bookId ?? '',
+        chapters: targetChapters,
+        skill,
+        provider: activeProvider,
+        onProgress,
+      });
+      for (const [chapterId, item] of res.results.entries()) {
+        const ch = targetChapters.find((c) => c.id === chapterId);
+        if (!ch) continue;
+        await db.chapters.put({
+          ...ch,
+          structuredNoteMd: item.structuredNoteMd,
+          aiProcessedAt: Date.now(),
+          aiSkillId: skill.id,
+        });
+        if (item.highlights.length > 0) await db.highlights.bulkPut(item.highlights);
+        if (item.flashcards.length > 0) await db.flashcards.bulkPut(item.flashcards);
+        await refreshBookCounts(ch.bookId, db);
+      }
+      await reloadAll();
+      return {
+        haltedByFuse: res.haltedByFuse,
+        totalTokensUsed: res.totalTokensUsed,
+        totalCachedTokens: res.totalCachedTokens,
+      };
+    },
+    [activeProvider, reloadAll]
+  );
+
+  const handleRecordStudySeconds = useCallback(
+    async (bookId: string, mode: 'recite', seconds: number) => {
+      if (seconds <= 0) return;
+      const now = Date.now();
+      const slice: StudySessionSlice = {
+        id: `slice-${now}-${Math.random().toString(36).slice(2, 6)}`,
+        dateKey: todayDateKey(),
+        bookId,
+        mode,
+        activeSeconds: seconds,
+        cardsReviewed: 0,
+        cardsPassed: 0,
+        startedAt: now - seconds * 1000,
+        endedAt: now,
+      };
+      await db.studySlices.put(slice);
+      await reloadAll();
+    },
+    [reloadAll]
+  );
+
+  const handleRateCard = useCallback(
+    async (card: Flashcard, rating: FsrsRating) => {
+      const now = Date.now();
+      const updated = applyFsrsRating(card, rating, now);
+      const log: ReviewLog = {
+        id: `log-${now}-${Math.random().toString(36).slice(2, 6)}`,
+        cardId: card.id,
+        bookId: card.bookId,
+        rating,
+        elapsedDays: updated.elapsedDays,
+        stabilityBefore: card.stability,
+        stabilityAfter: updated.stability,
+        reviewedAt: now,
+      };
+      await db.flashcards.put(updated);
+      await db.reviewLogs.put(log);
+    },
+    []
+  );
+
+  const handleFinishFlashcardSession = useCallback(
+    async (summary: {
+      activeSeconds: number;
+      cardsReviewed: number;
+      cardsPassed: number;
+      bookIds: string[];
+    }) => {
+      if (summary.activeSeconds > 0 || summary.cardsReviewed > 0) {
+        const now = Date.now();
+        const bookId = summary.bookIds[0] ?? books[0]?.id ?? 'unknown';
+        await db.studySlices.put({
+          id: `slice-fc-${now}`,
+          dateKey: todayDateKey(),
+          bookId,
+          mode: 'flashcard',
+          activeSeconds: summary.activeSeconds,
+          cardsReviewed: summary.cardsReviewed,
+          cardsPassed: summary.cardsPassed,
+          startedAt: now - summary.activeSeconds * 1000,
+          endedAt: now,
+        });
+      }
+      setFlashcardQueue(null);
+      await reloadAll();
+    },
+    [books, reloadAll]
+  );
+
+  const handleRefreshDiagnostics = useCallback(async () => {
+    setIsRefreshingDiag(true);
+    try {
+      const snap = buildOfflineDiagnostics(books, flashcards, studySlices, reviewLogs);
+      await db.diagnostics.put(snap);
+      setDiagnostics(snap);
+    } finally {
+      setIsRefreshingDiag(false);
+    }
+  }, [books, flashcards, studySlices, reviewLogs]);
+
+  const handleStartDueReview = useCallback(
+    (bookId?: string) => {
+      const due = filterDueQueue(flashcards, Date.now(), bookId);
+      if (due.length > 0) {
+        setFlashcardQueue(due);
+      } else if (bookId) {
+        const bookCards = flashcards.filter((c) => c.bookId === bookId);
+        if (bookCards.length > 0) setFlashcardQueue(bookCards);
+      } else if (flashcards.length > 0) {
+        setFlashcardQueue(flashcards.slice(0, 15));
+      }
+    },
+    [flashcards]
+  );
+
+  const handleOrbAction = useCallback(() => {
+    if (activeTab === 'bookshelf') {
+      setImportTargetBookId(undefined);
+      setImportOpen(true);
+    } else if (activeTab === 'study') {
+      handleStartDueReview();
+    } else {
+      void (async () => {
+        const snap = await exportSnapshotFromDb({ includeSecrets: false }, db);
+        const blob = await packRembookArchive(snap);
+        downloadBlob(blob, `miaojishuge-backup-${todayDateKey()}.rembook.zip`);
+      })();
+    }
+  }, [activeTab, handleStartDueReview]);
+
+  const activeBook = useMemo(
+    () => (readerState ? books.find((b) => b.id === readerState.bookId) : undefined),
+    [books, readerState]
+  );
+
+  const activeBookChapters = useMemo(
+    () =>
+      readerState
+        ? chapters
+            .filter((c) => c.bookId === readerState.bookId)
+            .sort((a, b) => a.order - b.order)
+        : [],
+    [chapters, readerState]
+  );
+
+  const activeBookHighlights = useMemo(
+    () =>
+      readerState ? highlights.filter((h) => h.bookId === readerState.bookId) : [],
+    [highlights, readerState]
+  );
+
+  if (!ready) {
+    return (
+      <div
+        className="min-h-screen flex items-center justify-center"
+        style={{ background: 'var(--bg-canvas)', color: 'var(--ink-secondary)', fontSize: '15px' }}
+      >
+        正在加载妙记书阁
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="min-h-screen"
+      style={{ background: 'var(--bg-canvas)', color: 'var(--ink-primary)' }}
+    >
+      {readerState && activeBook ? (
+        <ReaderView
+          book={activeBook}
+          chapters={activeBookChapters}
+          highlights={activeBookHighlights}
+          settings={settings}
+          skills={skills}
+          activeProvider={activeProvider}
+          initialChapterId={readerState.chapterId}
+          initialReciteMode={readerState.reciteMode}
+          onBack={() => setReaderState(null)}
+          onUpdateSettings={(patch) => void handleUpdateSettings(patch)}
+          onAddManualHighlight={(chId, blkId, text, start, end) =>
+            void handleAddManualHighlight(chId, blkId, text, start, end)
+          }
+          onRemoveHighlight={(id) => void handleRemoveHighlight(id)}
+          onCreateFlashcardFromText={(chId, front, back) =>
+            void handleCreateFlashcardFromText(chId, front, back)
+          }
+          onRunRuleHighlight={handleRunRuleHighlight}
+          onRunAiOrganize={handleRunAiOrganize}
+          onRecordStudySeconds={(bId, mode, sec) =>
+            void handleRecordStudySeconds(bId, mode, sec)
+          }
+        />
+      ) : (
+        <>
+          {activeTab === 'bookshelf' && (
+            <BookshelfPage
+              books={books}
+              coverUrls={coverUrls}
+              onOpenBook={(book) => setReaderState({ bookId: book.id })}
+              onOpenImport={(targetId) => {
+                setImportTargetBookId(targetId);
+                setImportOpen(true);
+              }}
+              onDeleteBook={(id) => void handleDeleteBook(id)}
+              onUpdateCoverVariant={(id, v) => void handleUpdateCoverVariant(id, v)}
+              onUploadCustomCover={(id, file) => void handleUploadCustomCover(id, file)}
+              onExportObsidian={(book) => void handleExportObsidian(book)}
+            />
+          )}
+
+          {activeTab === 'study' && (
+            <StudyPage
+              books={books}
+              cards={flashcards}
+              slices={studySlices}
+              logs={reviewLogs}
+              bentoLayout={settings.bentoLayout}
+              onChangeBentoLayout={(next: BentoWidgetConfig[]) =>
+                void handleUpdateSettings({ bentoLayout: next })
+              }
+              diagnostics={diagnostics}
+              onRefreshDiagnostics={handleRefreshDiagnostics}
+              isRefreshingDiagnostics={isRefreshingDiag}
+              onStartDueReview={handleStartDueReview}
+              onStartFullBookRecite={(bookId) =>
+                setReaderState({ bookId, reciteMode: true })
+              }
+            />
+          )}
+
+          {activeTab === 'me' && (
+            <SettingsPage
+              settings={settings}
+              onUpdateSettings={handleUpdateSettings}
+              providers={providers}
+              onSaveProvider={async (p) => {
+                await db.providers.put(p);
+                await reloadAll();
+              }}
+              onSelectActiveProvider={async (id) => {
+                const all = await db.providers.toArray();
+                await db.providers.bulkPut(
+                  all.map((item) => ({ ...item, isActive: item.id === id }))
+                );
+                await reloadAll();
+              }}
+              todayUsage={todayUsage}
+              skills={skills}
+              onSaveSkill={async (skill) => {
+                await db.skills.put(skill);
+                await reloadAll();
+              }}
+              onDeleteSkill={async (skillId) => {
+                await db.skills.delete(skillId);
+                await reloadAll();
+              }}
+              books={books}
+              onImportMubuFile={async (file) => {
+                await handleImportFiles([file], {
+                  autoHighlight: true,
+                  density: settings.highlightDensity,
+                });
+              }}
+              onPullMubuShareUrl={async (url) => {
+                await handleImportMubuShare(url, {});
+              }}
+              onImportObsidianFiles={async (fileList) => {
+                await handleImportFiles(Array.from(fileList), {
+                  autoHighlight: true,
+                  density: settings.highlightDensity,
+                });
+              }}
+              onExportBookToObsidian={async (bookId) => {
+                const b = books.find((item) => item.id === bookId);
+                if (b) await handleExportObsidian(b);
+              }}
+              onExportBackupArchive={async () => {
+                const snap = await exportSnapshotFromDb({ includeSecrets: false }, db);
+                const blob = await packRembookArchive(snap);
+                downloadBlob(blob, `miaojishuge-backup-${todayDateKey()}.rembook.zip`);
+              }}
+              onImportBackupArchive={async (file) => {
+                const snap = await unpackRembookArchive(file);
+                await importSnapshotIntoDb(snap, 'merge', db);
+                await reloadAll();
+              }}
+              onTestWebDav={async () => {
+                const latest = await getSettings(db);
+                const adapter = new WebDavTransport(
+                  latest.webdavUrl ?? '',
+                  latest.webdavUser ?? '',
+                  latest.webdavPassword ?? ''
+                );
+                return adapter.testConnection();
+              }}
+              onPushWebDav={async () => {
+                const latest = await getSettings(db);
+                const adapter = new WebDavTransport(
+                  latest.webdavUrl ?? '',
+                  latest.webdavUser ?? '',
+                  latest.webdavPassword ?? ''
+                );
+                const snap = await exportSnapshotFromDb({ includeSecrets: false }, db);
+                return adapter.push(snap);
+              }}
+              onPullWebDav={async () => {
+                const latest = await getSettings(db);
+                const adapter = new WebDavTransport(
+                  latest.webdavUrl ?? '',
+                  latest.webdavUser ?? '',
+                  latest.webdavPassword ?? ''
+                );
+                const snap = await adapter.pull();
+                if (snap) {
+                  await importSnapshotIntoDb(snap, 'merge', db);
+                  await reloadAll();
+                  return { ok: true, message: '已从 WebDAV 拉取并合并' };
+                }
+                return { ok: false, message: 'WebDAV 远端暂无备份文件' };
+              }}
+            />
+          )}
+
+          <LiquidGlassNav
+            activeTab={activeTab}
+            onSelectTab={setActiveTab}
+            onOrbAction={handleOrbAction}
+            hidden={Boolean(readerState || flashcardQueue)}
+          />
+        </>
+      )}
+
+      {flashcardQueue && (
+        <FlashcardSession
+          cards={flashcardQueue}
+          books={books}
+          onRateCard={(card, rating) => void handleRateCard(card, rating)}
+          onFinishSession={(summary) => void handleFinishFlashcardSession(summary)}
+          onJumpToSource={(bookId, chapterId) => {
+            setFlashcardQueue(null);
+            setReaderState({ bookId, chapterId });
+          }}
+          onClose={() => setFlashcardQueue(null)}
+        />
+      )}
+
+      <ImportSheet
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        books={books}
+        targetBookId={importTargetBookId}
+        defaultDensity={settings.highlightDensity}
+        onImportFiles={handleImportFiles}
+        onImportMubuShare={handleImportMubuShare}
+      />
+    </div>
+  );
+};

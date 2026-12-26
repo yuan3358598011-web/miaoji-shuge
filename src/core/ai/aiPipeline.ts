@@ -1,0 +1,515 @@
+import type {
+  AiCacheEntry,
+  AiProviderConfig,
+  Chapter,
+  Flashcard,
+  Highlight,
+  SkillPackage,
+} from '../domain/types';
+import { db, type MemoryBookDatabase } from '../storage/db';
+import { callProviderChat, type LlmCallResult } from './providers';
+
+function uid(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+const IMMUTABLE_OUTPUT_CONTRACT = `你必须严格返回一个合法 JSON 对象（不要包裹 Markdown 代码块以外的多余解释文字），字段定义如下：
+{
+  "structuredNoteMd": "基于本节内容整理的层级化 Markdown 笔记",
+  "highlights": [
+    { "sid": "S01", "span": "可选：从该句原样截取的短重点词（留空表示整句）" }
+  ],
+  "flashcards": [
+    { "front": "提问或概念提示", "back": "简洁准确的回答与得分点", "sid": "可选：对应句号如 S01" }
+  ]
+}
+绝对规则：
+1. 禁止在 highlights 中大段改写原文；只需提供句子编号 sid 与极短的 span 原文片段。
+2. 每次请求一次性产出整理笔记、重点和闪卡。`;
+
+/**
+ * 100% STATIC frozen system prefix to maximize provider KV-cache hit rate (50%–90% discount).
+ * ZERO timestamps, book titles, or chapter numbers may ever enter this string.
+ */
+export function buildFrozenSystemPrefix(skill: SkillPackage): string {
+  return `${IMMUTABLE_OUTPUT_CONTRACT}\n\n# 当前整理技能规范\n${skill.body.trim()}`;
+}
+
+export interface SentenceMapEntry {
+  sid: string;
+  blockId: string;
+  text: string;
+  blockStart: number;
+  blockEnd: number;
+}
+
+/**
+ * Tag every sentence inside chapter blocks with compact short IDs [S01], [S02]...
+ */
+export function buildSentenceIndexedChapter(chapter: Chapter): {
+  taggedText: string;
+  entries: SentenceMapEntry[];
+} {
+  const entries: SentenceMapEntry[] = [];
+  const lines: string[] = [`章节标题：${chapter.title}`];
+  let idx = 1;
+
+  for (const blk of chapter.blocks) {
+    if (blk.type === 'paragraph') {
+      const text = blk.text;
+      const splitRe = /[^。！？；\n]+[。！？；]?/g;
+      let m: RegExpExecArray | null;
+      while ((m = splitRe.exec(text)) !== null) {
+        const raw = m[0];
+        const trimmed = raw.trim();
+        if (trimmed.length < 2) continue;
+        const sid = `S${String(idx++).padStart(2, '0')}`;
+        const leadingSpace = raw.indexOf(trimmed);
+        entries.push({
+          sid,
+          blockId: blk.id,
+          text: trimmed,
+          blockStart: m.index + leadingSpace,
+          blockEnd: m.index + leadingSpace + trimmed.length,
+        });
+        lines.push(`[${sid}] ${trimmed}`);
+      }
+    } else if (blk.type === 'list') {
+      blk.items.forEach((it) => {
+        const trimmed = it.trim();
+        if (!trimmed) return;
+        const sid = `S${String(idx++).padStart(2, '0')}`;
+        entries.push({ sid, blockId: blk.id, text: trimmed, blockStart: 0, blockEnd: trimmed.length });
+        lines.push(`[${sid}] ${trimmed}`);
+      });
+    } else if (blk.type === 'table') {
+      lines.push(`表格：${blk.headers.join(' | ')}`);
+      blk.rows.forEach((r) => lines.push(r.join(' | ')));
+    } else if (blk.type === 'math') {
+      lines.push(`公式：${blk.latex}`);
+    }
+  }
+
+  return { taggedText: lines.join('\n'), entries };
+}
+
+function normalizeForMatch(s: string): string {
+  return s.replace(/[\s，。、；：！？,.!?;:（）()「」『』“”"'《》—-]/g, '').toLowerCase();
+}
+
+function mapNormalizedSpanBack(rawText: string, normNeedle: string): { start: number; end: number } | null {
+  if (!normNeedle) return null;
+  const chars: Array<{ ch: string; rawIdx: number }> = [];
+  for (let i = 0; i < rawText.length; i++) {
+    const ch = rawText[i];
+    if (!/[\s，。、；：！？,.!?;:（）()「」『』“”"'《》—-]/.test(ch)) {
+      chars.push({ ch: ch.toLowerCase(), rawIdx: i });
+    }
+  }
+  const joined = chars.map((c) => c.ch).join('');
+  const pos = joined.indexOf(normNeedle);
+  if (pos < 0) return null;
+  return {
+    start: chars[pos].rawIdx,
+    end: chars[pos + normNeedle.length - 1].rawIdx + 1,
+  };
+}
+
+export interface AnchoredAiPayload {
+  highlights: Highlight[];
+  flashcards: Flashcard[];
+  unanchoredConvertedCount: number;
+}
+
+/**
+ * 3-tier anchor resolution:
+ * 1) Exact substring inside locked sentence [Sxx]
+ * 2) Punctuation/whitespace normalized substring inside [Sxx]
+ * 3) Whole-sentence fallback when span slightly drifted; otherwise convert to standalone QA Flashcard.
+ */
+export function resolveSentenceHighlights(
+  bookId: string,
+  chapterId: string,
+  entries: SentenceMapEntry[],
+  rawHighlights: Array<{ sid: string; span?: string }>,
+  rawFlashcards: Array<{ front: string; back: string; sid?: string }>
+): AnchoredAiPayload {
+  const bySid = new Map(entries.map((e) => [e.sid.toUpperCase(), e]));
+  const highlights: Highlight[] = [];
+  const flashcards: Flashcard[] = [];
+  let unanchoredConvertedCount = 0;
+
+  for (const h of rawHighlights) {
+    const entry = bySid.get((h.sid ?? '').toUpperCase().replace(/^\[|\]$/g, ''));
+    const span = (h.span ?? '').trim();
+
+    if (!entry) {
+      if (span.length >= 2) {
+        unanchoredConvertedCount++;
+        flashcards.push({
+          id: uid('fc'),
+          bookId,
+          chapterId,
+          kind: 'qa',
+          front: 'AI 提炼重点（未精确锚定原文）',
+          back: span,
+          stability: 1,
+          difficulty: 5,
+          elapsedDays: 0,
+          scheduledDays: 0,
+          reps: 0,
+          lapses: 0,
+          state: 'new',
+          dueAt: Date.now(),
+          createdAt: Date.now(),
+        });
+      }
+      continue;
+    }
+
+    let startOffset = entry.blockStart;
+    let endOffset = entry.blockEnd;
+    let matchedText = entry.text;
+
+    if (span) {
+      const exactIdx = entry.text.indexOf(span);
+      if (exactIdx >= 0) {
+        startOffset = entry.blockStart + exactIdx;
+        endOffset = startOffset + span.length;
+        matchedText = span;
+      } else {
+        const normSpan = normalizeForMatch(span);
+        const mapped = mapNormalizedSpanBack(entry.text, normSpan);
+        if (mapped) {
+          startOffset = entry.blockStart + mapped.start;
+          endOffset = entry.blockStart + mapped.end;
+          matchedText = entry.text.slice(mapped.start, mapped.end);
+        } else {
+          // Safe fallback: highlight whole sentence rather than losing anchor or mutating source text
+          unanchoredConvertedCount++;
+        }
+      }
+    }
+
+    const hlId = uid('hl');
+    highlights.push({
+      id: hlId,
+      bookId,
+      chapterId,
+      blockId: entry.blockId,
+      text: matchedText,
+      startOffset,
+      endOffset,
+      source: 'ai',
+      sentenceId: entry.sid,
+      createdAt: Date.now(),
+    });
+  }
+
+  for (const fc of rawFlashcards) {
+    if (!fc.front?.trim() || !fc.back?.trim()) continue;
+    const entry = fc.sid ? bySid.get(fc.sid.toUpperCase().replace(/^\[|\]$/g, '')) : undefined;
+    flashcards.push({
+      id: uid('fc'),
+      bookId,
+      chapterId,
+      kind: 'qa',
+      front: fc.front.trim(),
+      back: fc.back.trim(),
+      sourceExcerpt: entry?.text,
+      stability: 1,
+      difficulty: 5,
+      elapsedDays: 0,
+      scheduledDays: 0,
+      reps: 0,
+      lapses: 0,
+      state: 'new',
+      dueAt: Date.now(),
+      createdAt: Date.now(),
+    });
+  }
+
+  return { highlights, flashcards, unanchoredConvertedCount };
+}
+
+export function estimateTokensForText(text: string): number {
+  // Practical mixed CJK/ASCII approximation: ~1.15 tokens per CJK char, ~0.3 per ASCII char
+  let cjk = 0;
+  let ascii = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) > 127) cjk++;
+    else ascii++;
+  }
+  return Math.ceil(cjk * 1.15 + ascii * 0.3);
+}
+
+export interface TaskCostEstimate {
+  chaptersCount: number;
+  cachedPrefixTokens: number;
+  estimatedInputTokens: number;
+  estimatedOutputTokens: number;
+  estimatedTotalTokens: number;
+  estimatedCostCny: number;
+}
+
+export function estimateBatchCost(
+  chapters: Chapter[],
+  skill: SkillPackage,
+  provider: AiProviderConfig
+): TaskCostEstimate {
+  const prefixTokens = estimateTokensForText(buildFrozenSystemPrefix(skill));
+  let dynamicInput = 0;
+  for (const ch of chapters) {
+    dynamicInput += estimateTokensForText(buildSentenceIndexedChapter(ch).taggedText);
+  }
+  const firstPassInput = prefixTokens + dynamicInput;
+  const cachedPrefixRepeat = chapters.length > 1 ? prefixTokens * (chapters.length - 1) : 0;
+  const estimatedOutput = chapters.length * 650;
+  const estimatedInputTokens = firstPassInput + cachedPrefixRepeat;
+
+  const cost =
+    (firstPassInput / 1_000_000) * provider.inputPricePerMillionCny +
+    (cachedPrefixRepeat / 1_000_000) * provider.cachedInputPricePerMillionCny +
+    (estimatedOutput / 1_000_000) * provider.outputPricePerMillionCny;
+
+  return {
+    chaptersCount: chapters.length,
+    cachedPrefixTokens: cachedPrefixRepeat,
+    estimatedInputTokens,
+    estimatedOutputTokens: estimatedOutput,
+    estimatedTotalTokens: estimatedInputTokens + estimatedOutput,
+    estimatedCostCny: Number(cost.toFixed(4)),
+  };
+}
+
+export async function sha256Hex(input: string): Promise<string> {
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const data = new TextEncoder().encode(input);
+    const hash = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(hash))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  // Simple deterministic fallback hash for non-WebCrypto runtimes
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+
+function parseAiJsonEnvelope(rawText: string): {
+  structuredNoteMd: string;
+  highlights: Array<{ sid: string; span?: string }>;
+  flashcards: Array<{ front: string; back: string; sid?: string }>;
+} {
+  const cleaned = rawText.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  const slice = start >= 0 && end > start ? cleaned.slice(start, end + 1) : cleaned;
+  const parsed = JSON.parse(slice) as {
+    structuredNoteMd?: string;
+    highlights?: Array<{ sid: string; span?: string }>;
+    flashcards?: Array<{ front: string; back: string; sid?: string }>;
+  };
+  return {
+    structuredNoteMd: typeof parsed.structuredNoteMd === 'string' ? parsed.structuredNoteMd : '',
+    highlights: Array.isArray(parsed.highlights) ? parsed.highlights : [],
+    flashcards: Array.isArray(parsed.flashcards) ? parsed.flashcards : [],
+  };
+}
+
+export interface ChapterRunProgress {
+  chapterId: string;
+  title: string;
+  status: 'pending' | 'running' | 'cached' | 'done' | 'error' | 'aborted';
+  message?: string;
+  inputTokens?: number;
+  cachedInputTokens?: number;
+  outputTokens?: number;
+}
+
+export type ChatCaller = (
+  provider: AiProviderConfig,
+  systemPrefixFrozen: string,
+  userMessage: string
+) => Promise<LlmCallResult>;
+
+/**
+ * High-hit-rate batch runner:
+ * - Freezes identical system prefix across every chapter call
+ * - Dedupes unchanged chapters via SHA-256 local cache (0 tokens)
+ * - Runs Chapter 1 first to warm provider KV-cache before concurrency-2 queue
+ * - Hard-stops on task/daily budget fuse (never retries silently)
+ */
+export async function runAiBatchForChapters(params: {
+  bookId: string;
+  chapters: Chapter[];
+  skill: SkillPackage;
+  provider: AiProviderConfig;
+  database?: MemoryBookDatabase;
+  caller?: ChatCaller;
+  onProgress?: (states: ChapterRunProgress[]) => void;
+}): Promise<{
+  results: Map<string, { structuredNoteMd: string; highlights: Highlight[]; flashcards: Flashcard[]; contentHash: string }>;
+  states: ChapterRunProgress[];
+  totalTokensUsed: number;
+  totalCachedTokens: number;
+  haltedByFuse: boolean;
+}> {
+  const database = params.database ?? db;
+  const caller = params.caller ?? callProviderChat;
+  const systemPrefix = buildFrozenSystemPrefix(params.skill);
+  const dateKey = new Date().toISOString().slice(0, 10);
+
+  const states: ChapterRunProgress[] = params.chapters.map((ch) => ({
+    chapterId: ch.id,
+    title: ch.title,
+    status: 'pending',
+  }));
+  const results = new Map<string, { structuredNoteMd: string; highlights: Highlight[]; flashcards: Flashcard[]; contentHash: string }>();
+
+  let usedToday = (await database.aiUsage.get(dateKey)) ?? {
+    id: dateKey,
+    inputTokens: 0,
+    cachedInputTokens: 0,
+    outputTokens: 0,
+    estimatedCostCny: 0,
+    requests: 0,
+    cacheHitsLocal: 0,
+  };
+
+  let taskTokens = 0;
+  let taskCached = 0;
+  let haltedByFuse = false;
+
+  const notify = (): void => {
+    params.onProgress?.(states.map((s) => ({ ...s })));
+  };
+
+  const processOne = async (idx: number): Promise<void> => {
+    if (haltedByFuse) {
+      states[idx].status = 'aborted';
+      states[idx].message = '已触发预算熔断保护，停止后续调用';
+      notify();
+      return;
+    }
+
+    const ch = params.chapters[idx];
+    const indexed = buildSentenceIndexedChapter(ch);
+    const contentHash = await sha256Hex(`${indexed.taggedText}::${params.skill.rawMarkdown}::${params.provider.model}`);
+
+    // 1) Local SHA-256 dedup cache (0 tokens!)
+    const cached = await database.aiCache.get(contentHash);
+    if (cached) {
+      const anchored = resolveSentenceHighlights(params.bookId, ch.id, indexed.entries, cached.highlights, cached.flashcards);
+      results.set(ch.id, {
+        structuredNoteMd: cached.structuredNoteMd,
+        highlights: anchored.highlights,
+        flashcards: anchored.flashcards,
+        contentHash,
+      });
+      usedToday.cacheHitsLocal += 1;
+      await database.aiUsage.put(usedToday);
+      states[idx].status = 'cached';
+      states[idx].message = '命中本地哈希缓存（0 消耗）';
+      notify();
+      return;
+    }
+
+    // 2) Pre-call hard wallet fuse check
+    const estTokens = estimateTokensForText(systemPrefix) + estimateTokensForText(indexed.taggedText) + 650;
+    const todayTotal = usedToday.inputTokens + usedToday.outputTokens;
+    if (
+      taskTokens + estTokens > params.provider.maxTokensPerTask ||
+      todayTotal + estTokens > params.provider.dailyTokenBudget
+    ) {
+      haltedByFuse = true;
+      states[idx].status = 'aborted';
+      states[idx].message = '预估用量超出单次或每日 Token 熔断上限';
+      notify();
+      return;
+    }
+
+    // 3) Single compound request (NO silent retries!)
+    states[idx].status = 'running';
+    notify();
+    try {
+      const res = await caller(params.provider, systemPrefix, indexed.taggedText);
+      const envelope = parseAiJsonEnvelope(res.text);
+      const cacheEntry: AiCacheEntry = {
+        hash: contentHash,
+        structuredNoteMd: envelope.structuredNoteMd,
+        highlights: envelope.highlights,
+        flashcards: envelope.flashcards,
+        createdAt: Date.now(),
+      };
+      await database.aiCache.put(cacheEntry);
+
+      const anchored = resolveSentenceHighlights(params.bookId, ch.id, indexed.entries, envelope.highlights, envelope.flashcards);
+      results.set(ch.id, {
+        structuredNoteMd: envelope.structuredNoteMd,
+        highlights: anchored.highlights,
+        flashcards: anchored.flashcards,
+        contentHash,
+      });
+
+      const uncachedIn = Math.max(0, res.inputTokens - res.cachedInputTokens);
+      const callCost =
+        (uncachedIn / 1_000_000) * params.provider.inputPricePerMillionCny +
+        (res.cachedInputTokens / 1_000_000) * params.provider.cachedInputPricePerMillionCny +
+        (res.outputTokens / 1_000_000) * params.provider.outputPricePerMillionCny;
+
+      taskTokens += res.inputTokens + res.outputTokens;
+      taskCached += res.cachedInputTokens;
+      usedToday = {
+        ...usedToday,
+        inputTokens: usedToday.inputTokens + res.inputTokens,
+        cachedInputTokens: usedToday.cachedInputTokens + res.cachedInputTokens,
+        outputTokens: usedToday.outputTokens + res.outputTokens,
+        estimatedCostCny: Number((usedToday.estimatedCostCny + callCost).toFixed(5)),
+        requests: usedToday.requests + 1,
+      };
+      await database.aiUsage.put(usedToday);
+
+      states[idx].status = 'done';
+      states[idx].inputTokens = res.inputTokens;
+      states[idx].cachedInputTokens = res.cachedInputTokens;
+      states[idx].outputTokens = res.outputTokens;
+      states[idx].message = res.cachedInputTokens > 0
+        ? `完成（缓存命中 ${Math.round((res.cachedInputTokens / Math.max(1, res.inputTokens)) * 100)}%）`
+        : '完成';
+      notify();
+    } catch (err) {
+      // Zero silent retries: stop chapter and surface exact error
+      states[idx].status = 'error';
+      states[idx].message = err instanceof Error ? err.message : '请求或 JSON 解析失败';
+      notify();
+    }
+  };
+
+  if (params.chapters.length > 0) {
+    // Warm up provider prefix cache with Chapter 1 sequentially
+    await processOne(0);
+
+    // Process remaining chapters with controlled concurrency = 2
+    const remaining = Array.from({ length: params.chapters.length - 1 }, (_, i) => i + 1);
+    let cursor = 0;
+    const worker = async (): Promise<void> => {
+      while (cursor < remaining.length) {
+        const nextIdx = remaining[cursor++];
+        await processOne(nextIdx);
+      }
+    };
+    await Promise.all([worker(), worker()]);
+  }
+
+  return {
+    results,
+    states,
+    totalTokensUsed: taskTokens,
+    totalCachedTokens: taskCached,
+    haltedByFuse,
+  };
+}

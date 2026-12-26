@@ -1,0 +1,209 @@
+@import "tailwindcss";
+@import "katex/dist/katex.min.css";
+
+/* Four restrained themes per DESIGN.md (>=92% quiet neutral surface, <4% accent) */
+:root,
+[data-theme="weread-ivory"] {
+  --bg-canvas: #f6f6f4;
+  --bg-surface: #ffffff;
+  --bg-subtle: #ededeb;
+  --bg-glass: rgba(252, 252, 250, 0.72);
+  --bg-glass-strong: rgba(255, 255, 255, 0.96);
+  --ink-primary: #1d1d1f;
+  --ink-secondary: #6e6e73;
+  --ink-tertiary: #8e8e93;
+  --hairline: rgba(29, 29, 31, 0.08);
+  --glass-rim: rgba(255, 255, 255, 0.92);
+  --glass-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.05);
+  --accent: #1e5e55;
+  --accent-soft: rgba(30, 94, 85, 0.11);
+  --accent-ink: #ffffff;
+  --highlight-bg: rgba(217, 155, 42, 0.22);
+  --highlight-line: rgba(186, 126, 20, 0.65);
+  --cloze-bg: #dbe6e3;
+  --cloze-border: rgba(30, 94, 85, 0.42);
+  --danger: #b42318;
+  --danger-soft: rgba(180, 35, 24, 0.1);
+  --book-shadow: 0 10px 22px -8px rgba(0, 0, 0, 0.12), 0 2px 4px rgba(0, 0, 0, 0.04);
+  --font-sans: -apple-system, BlinkMacSystemFont, "HarmonyOS Sans SC", "PingFang SC", "MiSans", "Microsoft YaHei UI", sans-serif;
+  --font-serif: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "STSong", "LXGW WenKai", Georgia, serif;
+}
+
+[data-theme="maps-mist"] {
+  --bg-canvas: #f2f4f7;
+  --bg-surface: #ffffff;
+  --bg-subtle: #e7ebf0;
+  --bg-glass: rgba(250, 252, 255, 0.74);
+  --bg-glass-strong: rgba(255, 255, 255, 0.96);
+  --ink-primary: #0f172a;
+  --ink-secondary: #5f6368;
+  --ink-tertiary: #7f8792;
+  --hairline: rgba(15, 23, 42, 0.08);
+  --glass-rim: rgba(255, 255, 255, 0.95);
+  --accent: #1a73e8;
+  --accent-soft: rgba(26, 115, 232, 0.11);
+  --accent-ink: #ffffff;
+  --highlight-bg: rgba(26, 115, 232, 0.16);
+  --highlight-line: rgba(26, 115, 232, 0.55);
+  --cloze-bg: #dce8fa;
+  --cloze-border: rgba(26, 115, 232, 0.42);
+}
+
+[data-theme="apple-obsidian"] {
+  --bg-canvas: #000000;
+  --bg-surface: #1c1c1e;
+  --bg-subtle: #2c2c2e;
+  --bg-glass: rgba(28, 28, 30, 0.72);
+  --bg-glass-strong: rgba(28, 28, 30, 0.96);
+  --ink-primary: #f5f5f7;
+  --ink-secondary: #98989d;
+  --ink-tertiary: #8e8e93;
+  --hairline: rgba(255, 255, 255, 0.11);
+  --glass-rim: rgba(255, 255, 255, 0.18);
+  --glass-shadow: 0 14px 36px -8px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.08);
+  --accent: #30d158;
+  --accent-soft: rgba(48, 209, 88, 0.16);
+  --accent-ink: #07220e;
+  --highlight-bg: rgba(255, 195, 65, 0.22);
+  --highlight-line: rgba(255, 195, 65, 0.65);
+  --cloze-bg: #183623;
+  --cloze-border: rgba(48, 209, 88, 0.45);
+  --danger: #ff453a;
+  --danger-soft: rgba(255, 69, 58, 0.16);
+  --book-shadow: 0 12px 26px -8px rgba(0, 0, 0, 0.65);
+}
+
+[data-theme="lychee-porcelain"] {
+  --bg-canvas: #f8f6f4;
+  --bg-surface: #ffffff;
+  --bg-subtle: #eee9e5;
+  --bg-glass: rgba(253, 251, 249, 0.74);
+  --bg-glass-strong: rgba(255, 255, 255, 0.96);
+  --ink-primary: #221c1a;
+  --ink-secondary: #746a66;
+  --ink-tertiary: #8d827d;
+  --hairline: rgba(34, 28, 26, 0.08);
+  --glass-rim: rgba(255, 255, 255, 0.92);
+  --accent: #9e3b33;
+  --accent-soft: rgba(158, 59, 51, 0.11);
+  --accent-ink: #ffffff;
+  --highlight-bg: rgba(208, 128, 42, 0.2);
+  --highlight-line: rgba(176, 102, 24, 0.62);
+  --cloze-bg: #f1dedc;
+  --cloze-border: rgba(158, 59, 51, 0.42);
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+  background: var(--highlight-bg);
+  color: var(--ink-primary);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-serif-editorial {
+  font-family: var(--font-serif);
+}
+
+/* Liquid Glass surface with subtle specular inner rim */
+.liquid-glass {
+  background: var(--bg-glass);
+  backdrop-filter: blur(26px) saturate(185%);
+  -webkit-backdrop-filter: blur(26px) saturate(185%);
+  border: 0.5px solid var(--glass-rim);
+  box-shadow: var(--glass-shadow), inset 0 0.5px 0 rgba(255, 255, 255, 0.55);
+}
+
+.liquid-glass-strong {
+  background: var(--bg-glass-strong);
+  backdrop-filter: blur(32px) saturate(190%);
+  -webkit-backdrop-filter: blur(32px) saturate(190%);
+  border: 0.5px solid var(--hairline);
+  box-shadow: 0 -8px 36px -12px rgba(0, 0, 0, 0.18);
+}
+
+/* WeRead minimalist paper book spine crease */
+.book-spine-groove {
+  background: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.09) 0%,
+    rgba(255, 255, 255, 0.35) 3.5%,
+    rgba(0, 0, 0, 0.06) 6.5%,
+    transparent 12%
+  );
+}
+
+/* Hide scrollbars cleanly on horizontal chip rails */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Smooth spring drawer transition */
+@keyframes sheet-rise {
+  from {
+    transform: translateY(32px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-sheet-rise {
+  animation: sheet-rise 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* 3D Flashcard perspective flip */
+.card-perspective {
+  perspective: 1200px;
+}
+.card-inner {
+  transform-style: preserve-3d;
+  transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.card-inner.is-flipped {
+  transform: rotateY(180deg);
+}
+.card-face {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.card-back {
+  transform: rotateY(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-sheet-rise,
+  .card-inner {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Safe area padding for Android gesture bar & HarmonyOS indicator */
+.pb-safe {
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+}
+.pt-safe {
+  padding-top: max(12px, env(safe-area-inset-top));
+}

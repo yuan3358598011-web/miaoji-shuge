@@ -1,0 +1,117 @@
+import React from 'react';
+import {
+  Books,
+  Cards,
+  UserCircle,
+  Plus,
+  Play,
+  ArrowsClockwise,
+} from '@phosphor-icons/react';
+
+export type MainTab = 'bookshelf' | 'study' | 'me';
+
+interface LiquidGlassNavProps {
+  activeTab: MainTab;
+  onSelectTab: (tab: MainTab) => void;
+  onOrbAction: () => void;
+  hidden?: boolean;
+}
+
+const TABS: Array<{ id: MainTab; label: string; Icon: typeof Books }> = [
+  { id: 'bookshelf', label: '书架', Icon: Books },
+  { id: 'study', label: '背书', Icon: Cards },
+  { id: 'me', label: '我的', Icon: UserCircle },
+];
+
+/**
+ * Apple Maps iOS 26 / Google Play floating Split-Pill Liquid Glass navigation bar
+ * with spring sliding inner droplet and detached circular Action Orb.
+ */
+export const LiquidGlassNav: React.FC<LiquidGlassNavProps> = ({
+  activeTab,
+  onSelectTab,
+  onOrbAction,
+  hidden = false,
+}) => {
+  const activeIdx = TABS.findIndex((t) => t.id === activeTab);
+  const orbAria =
+    activeTab === 'bookshelf' ? '导入资料' : activeTab === 'study' ? '开始复习' : '同步备份';
+
+  return (
+    <div
+      aria-hidden={hidden}
+      className={`fixed inset-x-0 bottom-0 z-40 flex items-center justify-center gap-3 px-4 pb-safe pointer-events-none transition-transform duration-300 ease-out ${
+        hidden ? 'translate-y-28 opacity-0' : 'translate-y-0 opacity-100'
+      }`}
+      style={{ paddingBottom: 'max(18px, env(safe-area-inset-bottom))' }}
+    >
+      {/* Hidden subtle SVG edge refraction filter for browsers supporting filter urls */}
+      <svg width="0" height="0" className="absolute pointer-events-none" aria-hidden="true">
+        <defs>
+          <filter id="nav-refract" x="-5%" y="-5%" width="110%" height="110%">
+            <feTurbulence type="fractalNoise" baseFrequency="0.014" numOctaves="1" result="n" />
+            <feDisplacementMap in="SourceGraphic" in2="n" scale="1.5" />
+          </filter>
+        </defs>
+      </svg>
+
+      {/* Main 3-tab Liquid Glass capsule */}
+      <nav
+        aria-label="主导航"
+        className="liquid-glass pointer-events-auto relative flex items-center h-14 p-1.5 rounded-full"
+        style={{ width: '258px' }}
+      >
+        {/* Sliding inner translucent droplet */}
+        <span
+          aria-hidden="true"
+          className="absolute top-1.5 bottom-1.5 left-1.5 rounded-full pointer-events-none"
+          style={{
+            width: '82px',
+            background: 'var(--accent-soft)',
+            transform: `translateX(${activeIdx * 82}px)`,
+            transition: 'transform 340ms cubic-bezier(0.22, 1.24, 0.36, 1)',
+          }}
+        />
+
+        {TABS.map(({ id, label, Icon }) => {
+          const isActive = activeTab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => onSelectTab(id)}
+              aria-current={isActive ? 'page' : undefined}
+              className="relative z-10 flex flex-col items-center justify-center h-full rounded-full cursor-pointer transition-colors duration-200 focus:outline-none focus-visible:ring-2"
+              style={{
+                width: '82px',
+                color: isActive ? 'var(--accent)' : 'var(--ink-secondary)',
+              }}
+            >
+              <Icon size={21} weight={isActive ? 'fill' : 'regular'} />
+              <span
+                className="leading-none mt-0.5"
+                style={{ fontSize: '13px', fontWeight: isActive ? 600 : 400 }}
+              >
+                {label}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Detached circular Liquid Glass Action Orb */}
+      <button
+        type="button"
+        onClick={onOrbAction}
+        aria-label={orbAria}
+        title={orbAria}
+        className="liquid-glass pointer-events-auto flex items-center justify-center w-14 h-14 rounded-full cursor-pointer transition-transform duration-150 active:scale-92 focus:outline-none focus-visible:ring-2"
+        style={{ color: 'var(--accent)' }}
+      >
+        {activeTab === 'bookshelf' && <Plus size={24} weight="regular" />}
+        {activeTab === 'study' && <Play size={22} weight="fill" />}
+        {activeTab === 'me' && <ArrowsClockwise size={22} weight="regular" />}
+      </button>
+    </div>
+  );
+};
