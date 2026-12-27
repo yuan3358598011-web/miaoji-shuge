@@ -12,7 +12,7 @@ export default defineConfig({
   },
   server: {
     watch: {
-      ignored: ['**/harmonyos/**', '**/dist/**', '**/*.tsbuildinfo'],
+      ignored: ['**/harmonyos/**', '**/dist/**', '**/*.tsbuildinfo', '**/.agents/**', '**/.claude/**'],
     },
   },
   test: {

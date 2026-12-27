@@ -46,6 +46,8 @@
 
 **上游 GitHub 技能归档**：`skills/github/` 下保存了 4 份原始 `SKILL.md`（见 [skills/github/README.md](./skills/github/README.md)）。
 
+**开发期设计 & 图表技能**：`.agents/skills/`（及 `.claude/skills/` 相对软链接）完整安装了 `taste-skill`、`taste-copywriting`、`impeccable`、`diagram-design`、`hallmark`（未做精简裁切，见 [skills/README.md](./skills/README.md)）。
+
 ---
 
 ## 3. 它该干什么（Rules, Verification & Next Steps）
