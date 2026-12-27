@@ -2,7 +2,7 @@ name: Deploy GitHub Pages
 
 on:
   push:
-    branches: ['master']
+    branches: ['master', 'feat/hallmark-strict']
   workflow_dispatch:
 
 permissions:
@@ -18,8 +18,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout master (Option A)
         uses: actions/checkout@v4
+        with:
+          ref: master
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -30,8 +32,28 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build web app
+      - name: Build Option A (master)
         run: npm run build:web
+
+      - name: Checkout feat/hallmark-strict (Option C)
+        id: strict_checkout
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          ref: feat/hallmark-strict
+          path: .strict-src
+
+      - name: Build Option C preview (/strict/)
+        if: steps.strict_checkout.outcome == 'success'
+        run: |
+          if cmp -s package-lock.json .strict-src/package-lock.json; then
+            ln -s "$PWD/node_modules" .strict-src/node_modules
+          else
+            npm ci --prefix .strict-src
+          fi
+          npm run build:web --prefix .strict-src
+          rm -rf dist/strict
+          cp -r .strict-src/dist dist/strict
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
