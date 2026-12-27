@@ -1,5 +1,4 @@
-/* Hallmark · v2.0.0 · app · miaoji-shuge · option-a · WeRead x Apple Maps */
-/* Hallmark · waive 12 · button:not(:disabled):not(.no-press-scale) · intentional tactile press spring per DESIGN.md section 5 */
+/* Hallmark · v2.0.0 · app · miaoji-shuge-strict · option-c · solid paper editorial */
 @import "tailwindcss";
 @source not "../.agents";
 @source not "../.claude";
@@ -8,23 +7,23 @@
 /* Four restrained themes per DESIGN.md (>=92% quiet neutral surface, <4% accent) */
 :root,
 [data-theme="weread-ivory"] {
-  --bg-canvas: #f6f6f4;
-  --bg-surface: #ffffff;
-  --bg-subtle: #ededeb;
-  --bg-glass: rgba(252, 252, 250, 0.72);
-  --bg-glass-strong: rgba(255, 255, 255, 0.96);
+  --bg-canvas: #efeee8;
+  --bg-surface: #f7f6f0;
+  --bg-subtle: #e5e4dc;
+  --bg-glass: #f7f6f0;
+  --bg-glass-strong: #f7f6f0;
   --ink-primary: #1d1d1f;
   --ink-secondary: #6e6e73;
   --ink-tertiary: #8e8e93;
-  --hairline: rgba(29, 29, 31, 0.08);
-  --glass-rim: rgba(255, 255, 255, 0.92);
-  --glass-specular: rgba(255, 255, 255, 0.55);
-  --sheet-shadow: 0 -8px 36px -12px rgba(0, 0, 0, 0.18);
+  --hairline: rgba(29, 29, 31, 0.14);
+  --glass-rim: rgba(29, 29, 31, 0.14);
+  --glass-specular: transparent;
+  --sheet-shadow: none;
   --spine-dark: rgba(0, 0, 0, 0.09);
   --spine-light: rgba(255, 255, 255, 0.35);
   --spine-crease: rgba(0, 0, 0, 0.06);
   --cover-fallback-bg: #eae8e4;
-  --glass-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.05);
+  --glass-shadow: none;
   --accent: #1e5e55;
   --accent-soft: rgba(30, 94, 85, 0.11);
   --accent-ink: #ffffff;
@@ -40,12 +39,12 @@
   --cloze-border: rgba(30, 94, 85, 0.42);
   --danger: #b42318;
   --danger-soft: rgba(180, 35, 24, 0.1);
-  --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-  --book-shadow: 0 10px 22px -8px rgba(0, 0, 0, 0.12), 0 2px 4px rgba(0, 0, 0, 0.04);
+  --card-shadow: none;
+  --book-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.08);
   --font-sans: -apple-system, BlinkMacSystemFont, "HarmonyOS Sans SC", "PingFang SC", "MiSans", "Microsoft YaHei UI", sans-serif;
   --font-serif: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "STSong", "LXGW WenKai", Georgia, serif;
   --ease-damped: cubic-bezier(0.16, 1, 0.3, 1);
-  --ease-spring: cubic-bezier(0.2, 1.12, 0.32, 1);
+  --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-exit: cubic-bezier(0.32, 0, 0.24, 1);
 }
 
@@ -53,12 +52,12 @@
   --bg-canvas: #f2f4f7;
   --bg-surface: #ffffff;
   --bg-subtle: #e7ebf0;
-  --bg-glass: rgba(250, 252, 255, 0.74);
-  --bg-glass-strong: rgba(255, 255, 255, 0.96);
-  --ink-primary: #0f172a;
+  --bg-glass: #ffffff;
+  --bg-glass-strong: #ffffff;
+  --ink-primary: oklch(0.21 0.03 255);
   --ink-secondary: #5f6368;
   --ink-tertiary: #7f8792;
-  --hairline: rgba(15, 23, 42, 0.08);
+  --hairline: rgba(15, 23, 42, 0.14);
   --glass-rim: rgba(255, 255, 255, 0.95);
   --accent: #1a73e8;
   --accent-soft: rgba(26, 115, 232, 0.11);
@@ -160,7 +159,7 @@ button:not(:disabled):not(.no-press-scale):active {
 /* STRICT USER REQUIREMENT: Font size adjustments MUST happen instantaneously with zero transition */
 .reader-prose,
 .reader-prose * {
-  transition-property: background-color, border-color, color, opacity, transform, box-shadow, filter, padding !important;
+  transition-property: background-color, border-color, color, opacity, transform, box-shadow, filter !important;
 }
 
 ::selection {
@@ -176,21 +175,17 @@ button:not(:disabled):not(.no-press-scale):active {
   font-family: var(--font-serif);
 }
 
-/* Liquid Glass surface with subtle specular inner rim */
+/* Strict Hallmark Option C: solid elevated paper surface with single defined edge (no glass blur, no combined shadow) */
 .liquid-glass {
-  background: var(--bg-glass);
-  backdrop-filter: blur(26px) saturate(185%);
-  -webkit-backdrop-filter: blur(26px) saturate(185%);
-  border: 0.5px solid var(--glass-rim);
-  box-shadow: var(--glass-shadow), inset 0 0.5px 0 var(--glass-specular);
+  background: var(--bg-surface);
+  border: 1px solid var(--hairline);
+  box-shadow: none;
 }
 
 .liquid-glass-strong {
-  background: var(--bg-glass-strong);
-  backdrop-filter: blur(32px) saturate(190%);
-  -webkit-backdrop-filter: blur(32px) saturate(190%);
-  border: 0.5px solid var(--hairline);
-  box-shadow: var(--sheet-shadow);
+  background: var(--bg-surface);
+  border-top: 1px solid var(--hairline);
+  box-shadow: none;
 }
 
 /* WeRead minimalist paper book spine crease */

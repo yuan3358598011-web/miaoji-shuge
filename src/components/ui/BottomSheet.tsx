@@ -72,7 +72,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
         tabIndex={-1}
         aria-label="关闭抽屉"
         onClick={onClose}
-        className={`no-press-scale absolute inset-0 bg-black/32 backdrop-blur-[3px] border-0 cursor-pointer ${
+        className={`no-press-scale absolute inset-0 bg-black/38 border-0 cursor-pointer ${
           closing ? 'animate-backdrop-out' : 'animate-backdrop-in'
         }`}
       />
