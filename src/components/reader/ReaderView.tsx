@@ -34,7 +34,8 @@ import type {
   RichBlock,
   SkillPackage,
 } from '../../core/domain/types';
-import { OutlineTreeBlock, type ActiveOutlineEditorRef } from './OutlineTreeBlock';
+import { OutlineTreeBlock } from './OutlineTreeBlock';
+import { RichEditable, type RichEditorHandle } from './RichEditable';
 import { MindMapView } from './MindMapView';
 import { FormattingToolbar, type InlineFormatAction } from './FormattingToolbar';
 import { KnowledgeSidebar } from './KnowledgeSidebar';
@@ -43,7 +44,7 @@ import {
   getAutoLinkTerms,
   resolveWikiLink,
 } from '../../core/connectors/wikilinks';
-import { getFormatWrapper, renderRichInlineTokens, stripInlineFormatting, wrapSelectionWithFormat } from './RichTextInline';
+import { renderRichInlineTokens } from './RichTextInline';
 import {
   createOutlineNodeId,
   extractEditableOutlineFromMarkdown,
@@ -58,6 +59,7 @@ import {
 } from '../../core/ai/aiPipeline';
 import { BottomSheet } from '../ui/BottomSheet';
 import { SegmentedControl } from '../ui/SegmentedControl';
+import type { GlobalProgressTask } from '../ui/FloatingProgressRing';
 import { PdfPageSheet } from './PdfPageSheet';
 
 interface ReaderViewProps {
@@ -92,6 +94,7 @@ interface ReaderViewProps {
   allBooks?: Book[];
   allChapters?: Chapter[];
   onJumpToBook?: (bookId: string, chapterId?: string, nodeId?: string) => void;
+  onGlobalTaskChange?: (task: GlobalProgressTask | null) => void;
   onRecordStudySeconds: (bookId: string, mode: 'recite', seconds: number) => void;
 }
 
@@ -193,6 +196,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   allBooks,
   allChapters,
   onJumpToBook,
+  onGlobalTaskChange,
   onRecordStudySeconds,
 }) => {
   const sortedChapters = useMemo(() => [...chapters].sort((a, b) => a.order - b.order), [chapters]);
@@ -273,7 +277,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const effectiveLocked = reciteMode || isLockedSetting;
   const editMode = !effectiveLocked;
 
-  const activeOutlineEditorRef = useRef<ActiveOutlineEditorRef | null>(null);
+  const activeOutlineEditorRef = useRef<RichEditorHandle | null>(null);
   const [expandSignal, setExpandSignal] = useState(0);
   const [collapseSignal, setCollapseSignal] = useState(0);
 
@@ -314,6 +318,40 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     [aiStates]
   );
   const aiTotalCount = aiStates.length;
+
+  useEffect(() => {
+    if (!onGlobalTaskChange) return;
+    if (aiBusy) {
+      onGlobalTaskChange({
+        kind: 'ai',
+        active: true,
+        label: `AI 整理《${book.title}》`,
+        done: aiDoneCount,
+        total: aiTotalCount,
+        onAbort: () => aiAbortRef.current?.abort(),
+        onOpenDetails: () => setAiSheetOpen(true),
+      });
+    } else if (ruleBusy) {
+      onGlobalTaskChange({
+        kind: 'rule',
+        active: true,
+        label: `本地规则整理《${book.title}》`,
+        done: 0,
+        total: 1,
+        onOpenDetails: () => setAiSheetOpen(true),
+      });
+    } else if (aiNotice) {
+      onGlobalTaskChange({
+        kind: aiStates.length > 0 ? 'ai' : 'rule',
+        active: false,
+        label: `整理完成 · 《${book.title}》`,
+        done: aiTotalCount || 1,
+        total: aiTotalCount || 1,
+        notice: aiNotice,
+        onOpenDetails: () => setAiSheetOpen(true),
+      });
+    }
+  }, [aiBusy, ruleBusy, aiDoneCount, aiTotalCount, aiNotice, aiStates.length, book.title, onGlobalTaskChange]);
 
   // Local debounced draft for instant 60fps editing
   const [draftNoteMd, setDraftNoteMd] = useState<string>(activeChapter?.structuredNoteMd ?? '');
@@ -515,48 +553,27 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     const editor = activeOutlineEditorRef.current;
     if (!editor) return;
 
-    if (action.type === 'addChild') { editor.addChild(); return; }
-    if (action.type === 'indent') { editor.indent(); return; }
-    if (action.type === 'outdent') { editor.outdent(); return; }
-    if (action.type === 'toggleNote') { editor.toggleNote(); return; }
-    if (action.type === 'toggleTodo') { editor.toggleTodo(); return; }
-    if (action.type === 'duplicateNode') { editor.duplicateNode(); return; }
-    if (action.type === 'deleteNode') { editor.deleteNode(); return; }
-    if (action.type === 'undo') { editor.undo(); return; }
-    if (action.type === 'redo') { editor.redo(); return; }
+    if (action.type === 'addChild') { editor.addChild?.(); return; }
+    if (action.type === 'indent') { editor.indent?.(); return; }
+    if (action.type === 'outdent') { editor.outdent?.(); return; }
+    if (action.type === 'toggleNote') { editor.toggleNote?.(); return; }
+    if (action.type === 'toggleTodo') { editor.toggleTodo?.(); return; }
+    if (action.type === 'duplicateNode') { editor.duplicateNode?.(); return; }
+    if (action.type === 'deleteNode') { editor.deleteNode?.(); return; }
+    if (action.type === 'undo') { editor.undo?.(); return; }
+    if (action.type === 'redo') { editor.redo?.(); return; }
 
-    const { textarea, getText, setText, nodeId } = editor;
-    const current = getText();
-    const start = textarea.selectionStart ?? current.length;
-    const end = textarea.selectionEnd ?? current.length;
-
-    if (action.type === 'clearFormat') {
-      if (end > start) {
-        const cleaned = stripInlineFormatting(current.slice(start, end));
-        setText(current.slice(0, start) + cleaned + current.slice(end), start, start + cleaned.length);
-      } else {
-        const cleaned = stripInlineFormatting(current);
-        setText(cleaned, cleaned.length, cleaned.length);
-      }
-      return;
-    }
-
-    if (action.type === 'insertTag') {
-      const insert = start > 0 && !/\s/.test(current[start - 1]) ? ' #标签' : '#标签';
-      const next = current.slice(0, start) + insert + current.slice(end);
-      setText(next, start + insert.length - 2, start + insert.length);
-      return;
-    }
-
-    const wrapper = getFormatWrapper(action);
-    if (!wrapper.prefix && !wrapper.suffix) return;
-    const res = wrapSelectionWithFormat(current, start, end, wrapper);
-    setText(res.nextText, res.nextStart, res.nextEnd);
-
-    if (action.type === 'highlight' && activeChapter && end > start) {
-      const selected = current.slice(start, end).trim();
-      if (selected.length >= 2) {
-        onAddManualHighlight(activeChapter.id, nodeId, selected, start, end);
+    const res = editor.applyFormat(action);
+    if (
+      action.type === 'highlight' &&
+      activeChapter &&
+      res?.selectedCleanText &&
+      res.start !== undefined &&
+      res.end !== undefined
+    ) {
+      const selected = res.selectedCleanText.trim();
+      if (selected.length >= 1) {
+        onAddManualHighlight(activeChapter.id, editor.id, selected, res.start, res.end);
       }
     }
   };
@@ -861,19 +878,21 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       if (editMode) {
         return (
           <div key={blk.id} className="group flex items-start gap-2 my-3" onClick={(e) => e.stopPropagation()}>
-            <textarea
+            <RichEditable
+              id={blk.id}
               value={blk.text}
-              rows={Math.max(2, Math.ceil(blk.text.length / 36))}
+              editable
               placeholder="输入段落内容…"
-              onChange={(e) =>
-                handleUpdateBlock(blk.id, (b) => (b.type === 'paragraph' ? { ...b, text: e.target.value } : b))
+              onCommit={(val) =>
+                handleUpdateBlock(blk.id, (b) => (b.type === 'paragraph' ? { ...b, text: val } : b))
               }
-              className="flex-1 bg-transparent border-0 outline-none resize-none p-0"
+              onRegisterEditor={(ed) => {
+                if (ed) activeOutlineEditorRef.current = ed;
+              }}
+              onMouseUp={() => handleParagraphMouseUp(blk.id, blk.text)}
+              className="flex-1"
               style={{
                 lineHeight: 1.85,
-                color: 'var(--ink-primary)',
-                fontSize: 'inherit',
-                fontFamily: 'inherit',
                 borderBottom: '0.5px solid var(--hairline)',
                 paddingBottom: '6px',
               }}
@@ -948,7 +967,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           expandSignal={expandSignal}
           collapseSignal={collapseSignal}
           onActiveEditorChange={(ed) => {
-            activeOutlineEditorRef.current = ed;
+            if (ed) activeOutlineEditorRef.current = ed;
           }}
           onChangeItems={(nextItems) => {
             handleUpdateBlock(blk.id, (b) => (b.type === 'outline' ? { ...b, items: nextItems } : b));
@@ -1255,7 +1274,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             expandSignal={expandSignal}
             collapseSignal={collapseSignal}
             onActiveEditorChange={(ed) => {
-              activeOutlineEditorRef.current = ed;
+              if (ed) activeOutlineEditorRef.current = ed;
             }}
             onChangeItems={handleUpdateOutlineNotes}
             onOpenMindMap={() => setNoteViewStyle('mindmap')}
@@ -1421,36 +1440,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         />
 
         <div className="flex items-center gap-1 shrink-0">
-          {aiBusy && (
-            <button
-              type="button"
-              onClick={() => setAiSheetOpen(true)}
-              aria-label="查看后台整理进度"
-              title="后台整理中，点击查看或中止"
-              className="relative w-9 h-9 rounded-full flex items-center justify-center border-0 bg-transparent cursor-pointer"
-              style={{ color: 'var(--accent)' }}
-            >
-              <svg width="26" height="26" viewBox="0 0 26 26" className="absolute inset-0 m-auto">
-                <circle cx="13" cy="13" r="10.5" fill="none" stroke="var(--hairline)" strokeWidth="2.2" />
-                <circle
-                  cx="13"
-                  cy="13"
-                  r="10.5"
-                  fill="none"
-                  stroke="var(--accent)"
-                  strokeWidth="2.2"
-                  strokeLinecap="round"
-                  strokeDasharray={`${Math.PI * 21}`}
-                  strokeDashoffset={`${Math.PI * 21 * (1 - (aiTotalCount > 0 ? Math.max(0.08, aiDoneCount / aiTotalCount) : 0.25))}`}
-                  className={aiDoneCount === 0 ? 'animate-ring-spin' : ''}
-                  style={{ transformOrigin: '13px 13px', transform: 'rotate(-90deg)' }}
-                />
-              </svg>
-              <span className="tabular-nums font-medium" style={{ fontSize: '9px' }}>
-                {aiTotalCount > 0 ? `${aiDoneCount}/${aiTotalCount}` : '…'}
-              </span>
-            </button>
-          )}
           <button
             type="button"
             onClick={() => onUpdateSettings({ editorLocked: !isLockedSetting })}

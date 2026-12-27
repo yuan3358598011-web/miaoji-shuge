@@ -18,21 +18,9 @@ import {
   updateOutlineNodeText,
 } from '../../core/connectors/outlineTree';
 
-export interface ActiveOutlineEditorRef {
-  nodeId: string;
-  textarea: HTMLTextAreaElement;
-  getText: () => string;
-  setText: (next: string, selStart?: number, selEnd?: number) => void;
-  addChild: () => void;
-  indent: () => void;
-  outdent: () => void;
-  toggleNote: () => void;
-  toggleTodo: () => void;
-  duplicateNode: () => void;
-  deleteNode: () => void;
-  undo: () => void;
-  redo: () => void;
-}
+import { RichEditable, type RichEditorHandle } from './RichEditable';
+
+export type ActiveOutlineEditorRef = RichEditorHandle;
 
 interface OutlineTreeBlockProps {
   items: OutlineNode[];
@@ -43,7 +31,7 @@ interface OutlineTreeBlockProps {
   collapseSignal?: number;
   onChangeItems?: (next: OutlineNode[]) => void;
   onOpenMindMap?: () => void;
-  onActiveEditorChange?: (editor: ActiveOutlineEditorRef | null) => void;
+  onActiveEditorChange?: (editor: RichEditorHandle | null) => void;
   renderText: (blockId: string, text: string) => React.ReactNode;
   onMouseUpText?: (blockId: string, text: string) => void;
 }
@@ -63,168 +51,8 @@ function collectCollapsibleIds(nodes: OutlineNode[], minDepth: number): Set<stri
 }
 
 /**
- * Isolated IME-safe borderless inline editor row.
- * Holds local draft text during typing/composition so parent tree never re-renders
- * on every Delete or pinyin keystroke.
- */
-const InlineNodeTextarea: React.FC<{
-  nodeId: string;
-  initialText: string;
-  isTopBranch: boolean;
-  onCommitText: (text: string) => void;
-  onStructuralKey: (e: React.KeyboardEvent<HTMLTextAreaElement>, currentText: string) => void;
-  onRegisterEditor?: (editor: ActiveOutlineEditorRef | null) => void;
-  nodeActions: {
-    addChild: () => void;
-    indent: () => void;
-    outdent: () => void;
-    toggleNote: () => void;
-    toggleTodo: () => void;
-    duplicateNode: () => void;
-    deleteNode: () => void;
-    undo: () => void;
-    redo: () => void;
-  };
-  onBlurRow: (finalText: string) => void;
-}> = ({
-  nodeId,
-  initialText,
-  isTopBranch,
-  onCommitText,
-  onStructuralKey,
-  onRegisterEditor,
-  nodeActions,
-  onBlurRow,
-}) => {
-  const [draft, setDraft] = useState(initialText);
-  const elRef = useRef<HTMLTextAreaElement | null>(null);
-  const composingRef = useRef(false);
-  const flushTimerRef = useRef<number | null>(null);
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
-  const actionsRef = useRef(nodeActions);
-  actionsRef.current = nodeActions;
-
-  const autoSize = (el: HTMLTextAreaElement) => {
-    el.style.height = 'auto';
-    el.style.height = `${el.scrollHeight}px`;
-  };
-
-  useEffect(() => {
-    setDraft(initialText);
-  }, [nodeId, initialText]);
-
-  useEffect(() => {
-    const el = elRef.current;
-    if (!el) return;
-    el.focus();
-    const len = el.value.length;
-    el.setSelectionRange(len, len);
-    autoSize(el);
-
-    const api: ActiveOutlineEditorRef = {
-      nodeId,
-      textarea: el,
-      getText: () => draftRef.current,
-      setText: (next, selStart, selEnd) => {
-        draftRef.current = next;
-        setDraft(next);
-        onCommitText(next);
-        requestAnimationFrame(() => {
-          if (elRef.current) {
-            autoSize(elRef.current);
-            if (selStart !== undefined && selEnd !== undefined) {
-              elRef.current.focus();
-              elRef.current.setSelectionRange(selStart, selEnd);
-            }
-          }
-        });
-      },
-      addChild: () => actionsRef.current.addChild(),
-      indent: () => actionsRef.current.indent(),
-      outdent: () => actionsRef.current.outdent(),
-      toggleNote: () => actionsRef.current.toggleNote(),
-      toggleTodo: () => actionsRef.current.toggleTodo(),
-      duplicateNode: () => actionsRef.current.duplicateNode(),
-      deleteNode: () => actionsRef.current.deleteNode(),
-      undo: () => actionsRef.current.undo(),
-      redo: () => actionsRef.current.redo(),
-    };
-    onRegisterEditor?.(api);
-    return () => {
-      if (flushTimerRef.current) window.clearTimeout(flushTimerRef.current);
-      onRegisterEditor?.(null);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nodeId]);
-
-  const scheduleFlush = (val: string) => {
-    if (flushTimerRef.current) window.clearTimeout(flushTimerRef.current);
-    flushTimerRef.current = window.setTimeout(() => {
-      if (!composingRef.current) onCommitText(val);
-    }, 520);
-  };
-
-  return (
-    <textarea
-      ref={elRef}
-      value={draft}
-      rows={1}
-      placeholder="输入内容…"
-      onCompositionStart={() => {
-        composingRef.current = true;
-      }}
-      onCompositionEnd={(e) => {
-        composingRef.current = false;
-        const val = e.currentTarget.value;
-        draftRef.current = val;
-        setDraft(val);
-        scheduleFlush(val);
-      }}
-      onChange={(e) => {
-        const val = e.target.value;
-        draftRef.current = val;
-        setDraft(val);
-        autoSize(e.target);
-        if (!composingRef.current) {
-          scheduleFlush(val);
-        }
-      }}
-      onKeyDown={(e) => {
-        if (composingRef.current || e.nativeEvent.isComposing) return;
-        if (flushTimerRef.current) {
-          window.clearTimeout(flushTimerRef.current);
-          flushTimerRef.current = null;
-        }
-        onStructuralKey(e, draftRef.current);
-      }}
-      onBlur={() => {
-        if (flushTimerRef.current) {
-          window.clearTimeout(flushTimerRef.current);
-          flushTimerRef.current = null;
-        }
-        window.setTimeout(() => {
-          onBlurRow(draftRef.current);
-        }, 120);
-      }}
-      className={`w-full bg-transparent border-0 outline-none resize-none p-0 ${
-        isTopBranch ? 'font-semibold' : ''
-      }`}
-      style={{
-        lineHeight: 1.78,
-        color: 'var(--ink-primary)',
-        fontSize: 'inherit',
-        fontFamily: 'inherit',
-        boxShadow: 'none',
-      }}
-    />
-  );
-};
-
-/**
  * Mubu-style collapsible hierarchical outliner with vertical guide lines,
- * zoom/focus breadcrumb navigation, double-grey selection flash,
- * and zero-lag IME-safe borderless inline editing.
+ * zoom/focus breadcrumb navigation, and true WYSIWYG IME-safe inline editing.
  */
 export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
   items,
@@ -325,7 +153,7 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
   };
 
   const handleStructuralKey = (
-    e: React.KeyboardEvent<HTMLTextAreaElement>,
+    e: React.KeyboardEvent<HTMLDivElement>,
     node: OutlineNode,
     currentText: string
   ) => {
@@ -471,18 +299,22 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
 
           <div className="flex-1 min-w-0">
             {isEditing ? (
-              <InlineNodeTextarea
-                nodeId={node.id}
-                initialText={node.text}
-                isTopBranch={isTopBranch}
-                onCommitText={(val) => {
+              <RichEditable
+                id={node.id}
+                value={node.text}
+                editable
+                autoFocus
+                focusAtEnd
+                placeholder="输入内容…"
+                className={isTopBranch ? 'font-semibold' : ''}
+                onCommit={(val) => {
                   if (val !== node.text) {
                     commit(updateOutlineNodeText(itemsRef.current, node.id, val));
                   }
                 }}
-                onStructuralKey={(e, val) => handleStructuralKey(e, node, val)}
+                onKeyDown={(e, val) => handleStructuralKey(e, node, val)}
                 onRegisterEditor={onActiveEditorChange}
-                nodeActions={{
+                structuralActions={{
                   addChild: () => {
                     const { next, newId } = insertOutlineChild(itemsRef.current, node.id, '');
                     commit(next);
@@ -518,7 +350,7 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
                   undo: handleUndo,
                   redo: handleRedo,
                 }}
-                onBlurRow={(val) => {
+                onBlurValue={(val) => {
                   if (val !== node.text) {
                     commit(updateOutlineNodeText(itemsRef.current, node.id, val));
                   }

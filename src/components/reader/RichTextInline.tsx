@@ -132,8 +132,8 @@ function renderPlainWithAutoLinks(
 }
 
 /**
- * Render inline rich Markdown tokens (`[[wikilink]]`, `**bold**`, `*italic*`, `~~strike~~`, `<u>u</u>`,
- * `` `code` ``, `<span class="fmt-...">...</span>`, `#tag`) as true inline React nodes.
+ * Render inline rich Markdown tokens (`[[wikilink]]`, `==highlight==`, `**bold**`, `*italic*`,
+ * `~~strike~~`, `<u>u</u>`, `` `code` ``, `<span class="fmt-...">...</span>`, `#tag`) as true inline React nodes.
  */
 export function renderRichInlineTokens(
   text: string,
@@ -143,7 +143,7 @@ export function renderRichInlineTokens(
   if (!text) return null;
 
   const tokenRe =
-    /(\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|<u>([\s\S]*?)<\/u>|`([^`\n]+)`|<span class="(fmt-[a-z0-9-\s]+)">([\s\S]*?)<\/span>|\*([^*\n]+)\*|(#[\u4e00-\u9fffA-Za-z0-9_-]{1,20}))/g;
+    /(\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|==([^=\n]+)==|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|<u>([\s\S]*?)<\/u>|`([^`\n]+)`|<span class="(fmt-[a-z0-9-\s]+)">([\s\S]*?)<\/span>|\*([^*\n]+)\*|(#[\u4e00-\u9fffA-Za-z0-9_-]{1,20}))/g;
 
   const nodes: React.ReactNode[] = [];
   let cursor = 0;
@@ -181,19 +181,21 @@ export function renderRichInlineTokens(
         </span>
       );
     } else if (match[4] !== undefined) {
-      nodes.push(<strong key={key} className="font-semibold">{match[4]}</strong>);
+      nodes.push(<mark key={key} className="fmt-hl">{match[4]}</mark>);
     } else if (match[5] !== undefined) {
-      nodes.push(<span key={key} className="fmt-s">{match[5]}</span>);
+      nodes.push(<strong key={key} className="font-semibold">{match[5]}</strong>);
     } else if (match[6] !== undefined) {
-      nodes.push(<span key={key} className="fmt-u">{match[6]}</span>);
+      nodes.push(<span key={key} className="fmt-s">{match[6]}</span>);
     } else if (match[7] !== undefined) {
-      nodes.push(<code key={key} className="fmt-code">{match[7]}</code>);
-    } else if (match[8] !== undefined && match[9] !== undefined) {
-      nodes.push(<span key={key} className={match[8]}>{match[9]}</span>);
-    } else if (match[10] !== undefined) {
-      nodes.push(<em key={key} className="fmt-i">{match[10]}</em>);
+      nodes.push(<span key={key} className="fmt-u">{match[7]}</span>);
+    } else if (match[8] !== undefined) {
+      nodes.push(<code key={key} className="fmt-code">{match[8]}</code>);
+    } else if (match[9] !== undefined && match[10] !== undefined) {
+      nodes.push(<span key={key} className={match[9]}>{match[10]}</span>);
     } else if (match[11] !== undefined) {
-      nodes.push(<span key={key} className="fmt-tag">{match[11]}</span>);
+      nodes.push(<em key={key} className="fmt-i">{match[11]}</em>);
+    } else if (match[12] !== undefined) {
+      nodes.push(<span key={key} className="fmt-tag">{match[12]}</span>);
     }
     cursor = match.index + match[0].length;
   }
@@ -202,4 +204,117 @@ export function renderRichInlineTokens(
     nodes.push(renderPlainWithAutoLinks(text.slice(cursor), `${keyPrefix}-tail`, opts));
   }
   return nodes.length === 1 ? nodes[0] : nodes;
+}
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/**
+ * Convert stored inline Markdown/span syntax into safe WYSIWYG HTML for contentEditable.
+ * No raw `==`, `**`, `<u>`, or `<span class="fmt-...">` markers are shown to the user.
+ */
+export function inlineTokensToHtml(text: string): string {
+  if (!text) return '';
+  const tokenRe =
+    /(\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|==([^=\n]+)==|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|<u>([\s\S]*?)<\/u>|`([^`\n]+)`|<span class="(fmt-[a-z0-9-\s]+)">([\s\S]*?)<\/span>|\*([^*\n]+)\*|(#[\u4e00-\u9fffA-Za-z0-9_-]{1,20}))/g;
+
+  let out = '';
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > cursor) {
+      out += escapeHtml(text.slice(cursor, match.index)).replace(/\n/g, '<br>');
+    }
+    if (match[2] !== undefined) {
+      const target = match[2].trim();
+      const label = (match[3] ?? match[2]).trim();
+      out += `<span class="fmt-wikilink" data-wiki="${escapeHtml(target)}">${escapeHtml(label)}</span>`;
+    } else if (match[4] !== undefined) {
+      out += `<mark class="fmt-hl">${inlineTokensToHtml(match[4])}</mark>`;
+    } else if (match[5] !== undefined) {
+      out += `<strong class="font-semibold">${inlineTokensToHtml(match[5])}</strong>`;
+    } else if (match[6] !== undefined) {
+      out += `<span class="fmt-s">${inlineTokensToHtml(match[6])}</span>`;
+    } else if (match[7] !== undefined) {
+      out += `<span class="fmt-u">${inlineTokensToHtml(match[7])}</span>`;
+    } else if (match[8] !== undefined) {
+      out += `<code class="fmt-code">${escapeHtml(match[8])}</code>`;
+    } else if (match[9] !== undefined && match[10] !== undefined) {
+      out += `<span class="${escapeHtml(match[9])}">${inlineTokensToHtml(match[10])}</span>`;
+    } else if (match[11] !== undefined) {
+      out += `<em class="fmt-i">${inlineTokensToHtml(match[11])}</em>`;
+    } else if (match[12] !== undefined) {
+      out += `<span class="fmt-tag">${escapeHtml(match[12])}</span>`;
+    }
+    cursor = match.index + match[0].length;
+  }
+
+  if (cursor < text.length) {
+    out += escapeHtml(text.slice(cursor)).replace(/\n/g, '<br>');
+  }
+  return out;
+}
+
+function serializeDomNode(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) {
+    return node.textContent ?? '';
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) return '';
+  const el = node as HTMLElement;
+  const tag = el.tagName.toUpperCase();
+
+  if (tag === 'BR') return '\n';
+
+  const inner = Array.from(el.childNodes).map(serializeDomNode).join('');
+  if (!inner) return '';
+
+  if (tag === 'MARK' || el.classList.contains('fmt-hl')) {
+    return `==${inner}==`;
+  }
+  if (tag === 'STRONG' || tag === 'B') {
+    return `**${inner}**`;
+  }
+  if (tag === 'EM' || tag === 'I' || el.classList.contains('fmt-i')) {
+    return `*${inner}*`;
+  }
+  if (tag === 'U' || el.classList.contains('fmt-u')) {
+    return `<u>${inner}</u>`;
+  }
+  if (tag === 'S' || tag === 'DEL' || tag === 'STRIKE' || el.classList.contains('fmt-s')) {
+    return `~~${inner}~~`;
+  }
+  if (tag === 'CODE' || el.classList.contains('fmt-code')) {
+    return `\`${inner}\``;
+  }
+  if (el.classList.contains('fmt-wikilink')) {
+    const target = el.getAttribute('data-wiki') ?? inner;
+    return target === inner ? `[[${target}]]` : `[[${target}|${inner}]]`;
+  }
+  if (el.classList.contains('fmt-tag')) {
+    return inner;
+  }
+  if (tag === 'SPAN') {
+    const fmtClass = Array.from(el.classList).find((c) => c === 'fmt-sm' || c === 'fmt-lg' || c.startsWith('fmt-color-'));
+    if (fmtClass) {
+      return `<span class="${fmtClass}">${inner}</span>`;
+    }
+  }
+  if (tag === 'DIV' || tag === 'P') {
+    return `${inner}\n`;
+  }
+  return inner;
+}
+
+/**
+ * Serialize a contentEditable root element back to our stored inline Markdown/span syntax.
+ */
+export function htmlToInlineMarkdown(root: HTMLElement): string {
+  const raw = Array.from(root.childNodes).map(serializeDomNode).join('');
+  return raw.replace(/\u00a0/g, ' ').replace(/\n+$/g, '');
 }

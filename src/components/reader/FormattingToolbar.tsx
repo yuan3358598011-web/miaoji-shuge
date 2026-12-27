@@ -81,7 +81,9 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
       className="toolbar-collapse-wrap w-full"
       data-open={visible ? 'true' : 'false'}
       aria-hidden={!visible}
+      style={{ touchAction: 'manipulation' }}
       onMouseDown={(e) => e.preventDefault()}
+      onPointerDown={(e) => e.preventDefault()}
     >
       <div className="toolbar-collapse-inner">
         <div

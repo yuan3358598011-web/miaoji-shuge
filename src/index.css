@@ -149,8 +149,8 @@ body,
   outline-offset: 2px;
   transition: none !important;
 }
-:where(input, textarea):focus,
-:where(input, textarea):focus-visible {
+:where(input, textarea, [contenteditable]):focus,
+:where(input, textarea, [contenteditable]):focus-visible {
   outline: none;
 }
 
@@ -617,6 +617,25 @@ button:not(:disabled):not(.no-press-scale):active {
 .fmt-color-teal    { color: var(--fmt-teal); }
 .fmt-color-crimson { color: var(--fmt-crimson); }
 .fmt-color-amber   { color: var(--fmt-amber); }
+.fmt-hl {
+  background: var(--highlight-bg);
+  border-bottom: 1.5px solid var(--highlight-line);
+  border-radius: 2px;
+  color: inherit;
+  padding: 0 1px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.rich-editable {
+  white-space: pre-wrap;
+  word-break: break-word;
+  cursor: text;
+}
+.rich-editable:empty::before {
+  content: attr(data-placeholder);
+  color: var(--ink-tertiary);
+  pointer-events: none;
+}
 
 /* Animated collapsible formatting toolbar (damped pop on lock/unlock) */
 .toolbar-collapse-wrap {

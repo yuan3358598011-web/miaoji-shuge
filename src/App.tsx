@@ -42,6 +42,7 @@ import {
 import { buildOfflineDiagnostics } from './core/analytics/studyTelemetry';
 import { createOutlineNodeId, serializeOutlineToMarkdown } from './core/connectors/outlineTree';
 import { LiquidGlassNav, type MainTab } from './components/ui/LiquidGlassNav';
+import { FloatingProgressRing, type GlobalProgressTask } from './components/ui/FloatingProgressRing';
 import { BookshelfPage } from './components/bookshelf/BookshelfPage';
 import { ImportSheet } from './components/bookshelf/ImportSheet';
 import { ReaderView } from './components/reader/ReaderView';
@@ -110,6 +111,7 @@ export const App: React.FC = () => {
     contextLabel: '',
   });
   const [guidedAiOpen, setGuidedAiOpen] = useState(false);
+  const [globalTask, setGlobalTask] = useState<GlobalProgressTask | null>(null);
   const [readerState, setReaderState] = useState<{
     bookId: string;
     chapterId?: string;
@@ -929,6 +931,7 @@ export const App: React.FC = () => {
           allBooks={books}
           allChapters={chapters}
           onJumpToBook={(bId, chId) => setReaderState({ bookId: bId, chapterId: chId })}
+          onGlobalTaskChange={setGlobalTask}
           onRecordStudySeconds={(bId, mode, sec) =>
             void handleRecordStudySeconds(bId, mode, sec)
           }
@@ -1136,6 +1139,7 @@ export const App: React.FC = () => {
         guided
         onSavedAndReturn={() => setGuidedAiOpen(false)}
       />
+      <FloatingProgressRing task={globalTask} onDismiss={() => setGlobalTask(null)} />
     </div>
   );
 };

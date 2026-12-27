@@ -58,8 +58,10 @@ function estimateNodeWidth(text: string, isRoot: boolean): number {
   return Math.max(92, Math.min(280, units + (isRoot ? 40 : 28)));
 }
 
+import { stripInlineFormatting } from './RichTextInline';
+
 function truncateLabel(text: string, maxChars = 24): string {
-  const clean = text.trim() || '未命名节点';
+  const clean = stripInlineFormatting(text).trim() || '未命名节点';
   return clean.length > maxChars ? `${clean.slice(0, maxChars)}…` : clean;
 }
 
