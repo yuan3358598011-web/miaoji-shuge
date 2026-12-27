@@ -3,6 +3,8 @@ import { ArrowLeft, BookOpen, CheckCircle } from '@phosphor-icons/react';
 import type { Book, Flashcard, FsrsRating } from '../../core/domain/types';
 import { getAllRatingPreviews } from '../../core/memory/fsrs';
 import { AntiIdleStudyTimer } from '../../core/analytics/studyTelemetry';
+import { renderRichInlineTokens } from '../reader/RichTextInline';
+import { stripSentenceIdsFromNote } from '../../core/ai/aiPipeline';
 
 export interface FlashcardSessionProps {
   cards: Flashcard[];
@@ -326,10 +328,10 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
                     正面问题
                   </span>
                   <div
-                    className="font-serif-editorial text-center leading-relaxed overflow-y-auto my-auto"
+                    className="font-serif-editorial text-center leading-relaxed overflow-y-auto my-auto whitespace-pre-line"
                     style={{ fontSize: '20px', color: 'var(--ink-primary)' }}
                   >
-                    {currentCard.front}
+                    {renderRichInlineTokens(stripSentenceIdsFromNote(currentCard.front), `fc-f-${currentCard.id}`)}
                   </div>
                   <span className="text-center" style={{ fontSize: '13px', color: 'var(--ink-tertiary)' }}>
                     <span className="sm:hidden">点击翻面，或左右滑动快速评分</span>
@@ -347,21 +349,21 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
                   }}
                 >
                   <span style={{ fontSize: '13px', color: 'var(--accent)' }}>
-                    背面答案
+                    背面答案（整理笔记模板）
                   </span>
                   <div className="my-auto overflow-y-auto space-y-3">
                     <div
-                      className="font-serif-editorial text-center leading-relaxed"
-                      style={{ fontSize: '19px', color: 'var(--ink-primary)' }}
+                      className="font-serif-editorial leading-relaxed whitespace-pre-line text-left"
+                      style={{ fontSize: '17px', color: 'var(--ink-primary)' }}
                     >
-                      {currentCard.back}
+                      {renderRichInlineTokens(stripSentenceIdsFromNote(currentCard.back), `fc-b-${currentCard.id}`)}
                     </div>
                     {currentCard.sourceExcerpt && (
                       <p
-                        className="m-0 text-center leading-relaxed"
-                        style={{ fontSize: '14px', color: 'var(--ink-secondary)' }}
+                        className="m-0 text-left leading-relaxed"
+                        style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}
                       >
-                        {currentCard.sourceExcerpt}
+                        {renderRichInlineTokens(stripSentenceIdsFromNote(currentCard.sourceExcerpt), `fc-s-${currentCard.id}`)}
                       </p>
                     )}
                   </div>

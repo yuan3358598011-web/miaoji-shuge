@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  autoHighlightNoteFromAnchored,
   buildFrozenSystemPrefix,
   buildSentenceIndexedChapter,
   estimateBatchCost,
   resolveSentenceHighlights,
   runAiBatchForChapters,
+  stripSentenceIdsFromNote,
 } from '../ai/aiPipeline';
 import { BUILTIN_SKILLS, normalizeGitHubSkillUrl, parseSkillMarkdown } from '../skills/skillEngine';
 import { MemoryBookDatabase } from '../storage/db';
@@ -162,5 +164,24 @@ metadata:
     expect(parsed.sourceRepo).toBe('Renakoni/note-organizer');
     expect(parsed.sourceUrl).toBe('https://github.com/Renakoni/note-organizer');
     expect(parsed.version).toBe('2.1.0');
+  });
+
+  it('strips leaked [Sxx] anchor IDs from notes and auto-highlights anchored key terms', () => {
+    const dirty = [
+      '- 一般定义 [S04]：以利他主义理念为指导。',
+      '- 本质 [S05]：一种助人活动 (S41-S52)。',
+      '- 职业特征 S08][S09]：专门提供社会服务。',
+    ].join('\n');
+    const clean = stripSentenceIdsFromNote(dirty);
+    expect(clean).not.toMatch(/S04|S05|S41|S52|S08|S09/);
+    expect(clean).toContain('- 一般定义：以利他主义理念为指导。');
+    expect(clean).toContain('- 职业特征：专门提供社会服务。');
+
+    const highlighted = autoHighlightNoteFromAnchored(clean, [
+      { text: '利他主义理念' },
+      { text: '助人活动' },
+    ]);
+    expect(highlighted).toContain('<span class="fmt-hl-teal">利他主义理念</span>');
+    expect(highlighted).toContain('<span class="fmt-hl-teal">助人活动</span>');
   });
 });

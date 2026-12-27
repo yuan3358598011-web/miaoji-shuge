@@ -56,6 +56,7 @@ import { readBinaryBlob } from '../../core/storage/db';
 import { AntiIdleStudyTimer } from '../../core/analytics/studyTelemetry';
 import {
   estimateBatchCost,
+  stripSentenceIdsFromNote,
   type ChapterRunProgress,
 } from '../../core/ai/aiPipeline';
 import { BottomSheet } from '../ui/BottomSheet';
@@ -367,12 +368,14 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   }, [aiBusy, ruleBusy, aiDoneCount, aiTotalCount, aiNotice, aiStates.length, book.title, onGlobalTaskChange]);
 
   // Local debounced draft for instant 60fps editing
-  const [draftNoteMd, setDraftNoteMd] = useState<string>(activeChapter?.structuredNoteMd ?? '');
+  const [draftNoteMd, setDraftNoteMd] = useState<string>(() =>
+    stripSentenceIdsFromNote(activeChapter?.structuredNoteMd ?? '')
+  );
   const [draftBlocks, setDraftBlocks] = useState<RichBlock[]>(activeChapter?.blocks ?? []);
   const saveTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    setDraftNoteMd(activeChapter?.structuredNoteMd ?? '');
+    setDraftNoteMd(stripSentenceIdsFromNote(activeChapter?.structuredNoteMd ?? ''));
     setDraftBlocks(activeChapter?.blocks ?? []);
   }, [activeChapter?.id, activeChapter?.structuredNoteMd, activeChapter?.blocks]);
 
@@ -689,7 +692,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         }
         title={reciteMode ? '点击显隐答案' : `${getSourceLabel(source)}${removable ? ' · 点击移除' : ''}`}
       >
-        {sliceText}
+        {sliceText.replace(/==/g, '')}
       </span>
     );
   };

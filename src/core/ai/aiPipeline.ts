@@ -15,17 +15,19 @@ function uid(prefix: string): string {
 
 const IMMUTABLE_OUTPUT_CONTRACT = `你必须严格返回一个合法 JSON 对象（不要包裹 Markdown 代码块以外的多余解释文字），字段定义如下：
 {
-  "structuredNoteMd": "基于本节内容整理的清爽讲义风 Markdown 笔记（用 ### 分模块，用「- **核心概念**：精炼解释」与必要的二维对比表呈现，禁止照抄大段原文）",
+  "structuredNoteMd": "基于本节内容整理的清爽讲义风 Markdown 笔记（用 ### 分模块，用「- **核心概念**：精炼解释」与必要的二维对比表呈现，禁止照抄大段原文；请直接用 ==核心重点== 标出本节最关键的得分点/关键词；严禁出现任何 [S01]、(S41-S52) 等句子编号！）",
   "highlights": [
     { "sid": "S01", "span": "可选：从该句原样截取的短重点词（留空表示整句）" }
   ],
   "flashcards": [
-    { "front": "提问或概念提示", "back": "简洁准确的回答与得分点", "sid": "可选：对应句号如 S01" }
+    { "front": "严格以 structuredNoteMd 的模块或核心概念为模板提问（如：### 模块名 · 核心概念是什么？）", "back": "直接对应 structuredNoteMd 的精炼要点回答（多要点可用换行和 - 分条，核心得分点用 ==重点== 标出，严禁出现任何 [Sxx] 编号）", "sid": "可选：对应句号如 S01" }
   ]
 }
 绝对规则：
-1. 禁止在 highlights 中大段改写原文；只需提供句子编号 sid 与极短的 span 原文片段（大纲/思维导图节点同样带 [Sxx] 编号，请务必从中提炼核心重点）。
-2. 每次请求一次性产出整理笔记、重点和闪卡。`;
+1. highlights 数组里通过 sid 锚定原文句子（大纲/思维导图节点同样带 [Sxx] 编号，请务必从中提炼核心重点）；但 **structuredNoteMd 正文和 flashcards 的 front/back 中绝不允许出现任何 S01、S04、[S04]、(S41-S52) 等编号**！
+2. structuredNoteMd 中必须使用 ==重点词== 主动划出关键得分点。
+3. flashcards 必须以你生成的 structuredNoteMd 为模板，确保卡片背面的结构、术语与整理笔记完全一致。
+4. 每次请求一次性产出整理笔记、重点和闪卡。`;
 
 /**
  * 100% STATIC frozen system prefix to maximize provider KV-cache hit rate (50%–90% discount).
@@ -312,6 +314,65 @@ export async function sha256Hex(input: string): Promise<string> {
   return (h >>> 0).toString(16).padStart(8, '0');
 }
 
+/**
+ * Deterministically strips leaked sentence anchor IDs such as `[S04]`, `(S41-S52)`,
+ * `（S01、S02）`, `[S08][S09]`, or `S08][S09` from user-facing structured notes and flashcards.
+ */
+export function stripSentenceIdsFromNote(raw: string): string {
+  if (!raw) return '';
+  return raw
+    // Malformed chained IDs like `S08][S09]` first (before `[S09]` is stripped separately)
+    .replace(/\s*\[?\s*S\d{1,4}(?:\s*\]\s*\[?\s*S\d{1,4})+\s*\]?/gi, '')
+    // Bracketed single or range IDs: [S04], [S04, S05], [S41-S52]
+    .replace(/\s*\[\s*S\d{1,4}(?:\s*[-–—~,、/]\s*S?\d{1,4})*\s*\]/gi, '')
+    // Parenthesized IDs: (S41-S52), （S01、S02）, (S04)
+    .replace(/\s*[（(]\s*S\d{1,4}(?:\s*[-–—~,、/]\s*S?\d{1,4})*\s*[)）]/gi, '')
+    // Orphan half-bracketed IDs like `S08]` or `[S08`
+    .replace(/\s*\[\s*S\d{1,4}(?=\s|[：:，。；！？]|$)/gi, '')
+    .replace(/\s*S\d{1,4}\s*\]/gi, '')
+    // Clean extra spaces before Chinese/English colons or punctuation
+    .replace(/[ \t]+([：:，。；！？])/g, '$1')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
+ * Ensures AI-generated structuredNoteMd always has key points highlighted inline using
+ * AI-signature `<span class="fmt-hl-teal">...</span>` (or keeps existing `==...==` marks).
+ */
+export function autoHighlightNoteFromAnchored(
+  noteMd: string,
+  highlights: Array<{ text: string }>
+): string {
+  if (!noteMd) return '';
+  // If AI already marked inline highlights, keep them as-is
+  if (/==[^=\n]+==|<span class="fmt-hl-[a-z]+">/.test(noteMd)) {
+    return noteMd;
+  }
+  const phrases = Array.from(
+    new Set(
+      highlights
+        .map((h) => h.text.trim())
+        .filter((t) => t.length >= 2 && t.length <= 22 && !/[|\n#]/.test(t))
+    )
+  ).sort((a, b) => b.length - a.length);
+
+  if (phrases.length === 0) return noteMd;
+  let out = noteMd;
+  let applied = 0;
+  for (const phrase of phrases) {
+    if (applied >= 14) break;
+    const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(?<!==|">)(${escaped})(?![^<]*</span>)`);
+    if (re.test(out)) {
+      out = out.replace(re, `<span class="fmt-hl-teal">$1</span>`);
+      applied += 1;
+    }
+  }
+  return out;
+}
+
 function parseAiJsonEnvelope(rawText: string): {
   structuredNoteMd: string;
   highlights: Array<{ sid: string; span?: string }>;
@@ -327,9 +388,18 @@ function parseAiJsonEnvelope(rawText: string): {
     flashcards?: Array<{ front: string; back: string; sid?: string }>;
   };
   return {
-    structuredNoteMd: typeof parsed.structuredNoteMd === 'string' ? parsed.structuredNoteMd : '',
+    structuredNoteMd:
+      typeof parsed.structuredNoteMd === 'string'
+        ? stripSentenceIdsFromNote(parsed.structuredNoteMd)
+        : '',
     highlights: Array.isArray(parsed.highlights) ? parsed.highlights : [],
-    flashcards: Array.isArray(parsed.flashcards) ? parsed.flashcards : [],
+    flashcards: Array.isArray(parsed.flashcards)
+      ? parsed.flashcards.map((fc) => ({
+          ...fc,
+          front: stripSentenceIdsFromNote(fc.front ?? ''),
+          back: stripSentenceIdsFromNote(fc.back ?? ''),
+        }))
+      : [],
   };
 }
 
@@ -424,8 +494,12 @@ export async function runAiBatchForChapters(params: {
     const cached = await database.aiCache.get(contentHash);
     if (cached) {
       const anchored = resolveSentenceHighlights(params.bookId, ch.id, indexed.entries, cached.highlights, cached.flashcards);
+      const cleanNote = autoHighlightNoteFromAnchored(
+        stripSentenceIdsFromNote(cached.structuredNoteMd),
+        anchored.highlights
+      );
       results.set(ch.id, {
-        structuredNoteMd: cached.structuredNoteMd,
+        structuredNoteMd: cleanNote,
         highlights: anchored.highlights,
         flashcards: anchored.flashcards,
         contentHash,
@@ -458,18 +532,19 @@ export async function runAiBatchForChapters(params: {
     try {
       const res = await caller(params.provider, systemPrefix, indexed.taggedText);
       const envelope = parseAiJsonEnvelope(res.text);
+      const anchored = resolveSentenceHighlights(params.bookId, ch.id, indexed.entries, envelope.highlights, envelope.flashcards);
+      const enrichedNote = autoHighlightNoteFromAnchored(envelope.structuredNoteMd, anchored.highlights);
       const cacheEntry: AiCacheEntry = {
         hash: contentHash,
-        structuredNoteMd: envelope.structuredNoteMd,
+        structuredNoteMd: enrichedNote,
         highlights: envelope.highlights,
         flashcards: envelope.flashcards,
         createdAt: Date.now(),
       };
       await database.aiCache.put(cacheEntry);
 
-      const anchored = resolveSentenceHighlights(params.bookId, ch.id, indexed.entries, envelope.highlights, envelope.flashcards);
       results.set(ch.id, {
-        structuredNoteMd: envelope.structuredNoteMd,
+        structuredNoteMd: enrichedNote,
         highlights: anchored.highlights,
         flashcards: anchored.flashcards,
         contentHash,
