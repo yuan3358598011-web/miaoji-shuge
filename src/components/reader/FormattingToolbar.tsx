@@ -18,6 +18,7 @@ import {
   Trash,
   ArrowCounterClockwise,
   ArrowClockwise,
+  LinkSimple,
 } from '@phosphor-icons/react';
 
 export type InlineFormatAction =
@@ -27,6 +28,7 @@ export type InlineFormatAction =
   | { type: 'strike' }
   | { type: 'highlight' }
   | { type: 'code' }
+  | { type: 'wikilink' }
   | { type: 'clearFormat' }
   | { type: 'size'; size: 'sm' | 'lg' }
   | { type: 'color'; color: 'default' | 'teal' | 'crimson' | 'amber' }
@@ -182,6 +184,9 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
             </button>
             <button type="button" onClick={() => onAction({ type: 'insertTag' })} aria-label="插入标签" title="插入 #标签" className={iconBtnClass} style={{ color: 'var(--ink-secondary)' }}>
               <Hash size={16} />
+            </button>
+            <button type="button" onClick={() => onAction({ type: 'wikilink' })} aria-label="插入双链" title="双链跳转 ([[概念]])" className={iconBtnClass} style={{ color: 'var(--fmt-link)' }}>
+              <LinkSimple size={16} />
             </button>
 
             <span className="w-px h-3.5 mx-1 shrink-0" style={{ background: 'var(--hairline)' }} />

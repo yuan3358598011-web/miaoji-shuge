@@ -926,6 +926,9 @@ export const App: React.FC = () => {
           onDeleteChapter={handleDeleteChapter}
           onMoveChapter={handleMoveChapter}
           onSplitChaptersByDepth2={handleSplitBookChaptersByDepth2}
+          allBooks={books}
+          allChapters={chapters}
+          onJumpToBook={(bId, chId) => setReaderState({ bookId: bId, chapterId: chId })}
           onRecordStudySeconds={(bId, mode, sec) =>
             void handleRecordStudySeconds(bId, mode, sec)
           }

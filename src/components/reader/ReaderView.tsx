@@ -21,6 +21,7 @@ import {
   Lock,
   LockOpen,
   StopCircle,
+  SidebarSimple,
 } from '@phosphor-icons/react';
 import type {
   AiProviderConfig,
@@ -36,6 +37,12 @@ import type {
 import { OutlineTreeBlock, type ActiveOutlineEditorRef } from './OutlineTreeBlock';
 import { MindMapView } from './MindMapView';
 import { FormattingToolbar, type InlineFormatAction } from './FormattingToolbar';
+import { KnowledgeSidebar } from './KnowledgeSidebar';
+import {
+  buildKnowledgeLinkIndex,
+  getAutoLinkTerms,
+  resolveWikiLink,
+} from '../../core/connectors/wikilinks';
 import { getFormatWrapper, renderRichInlineTokens, stripInlineFormatting, wrapSelectionWithFormat } from './RichTextInline';
 import {
   createOutlineNodeId,
@@ -82,6 +89,9 @@ interface ReaderViewProps {
   onDeleteChapter?: (chapterId: string) => Promise<void> | void;
   onMoveChapter?: (chapterId: string, dir: 'up' | 'down') => Promise<void> | void;
   onSplitChaptersByDepth2?: (bookId: string) => Promise<number>;
+  allBooks?: Book[];
+  allChapters?: Chapter[];
+  onJumpToBook?: (bookId: string, chapterId?: string, nodeId?: string) => void;
   onRecordStudySeconds: (bookId: string, mode: 'recite', seconds: number) => void;
 }
 
@@ -180,6 +190,9 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   onDeleteChapter,
   onMoveChapter,
   onSplitChaptersByDepth2,
+  allBooks,
+  allChapters,
+  onJumpToBook,
   onRecordStudySeconds,
 }) => {
   const sortedChapters = useMemo(() => [...chapters].sort((a, b) => a.order - b.order), [chapters]);
@@ -195,6 +208,54 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const [maskedCells, setMaskedCells] = useState<Set<string>>(new Set());
   const [chromeVisible, setChromeVisible] = useState(true);
   const [tocOpen, setTocOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [wikiToast, setWikiToast] = useState('');
+  const wikiToastTimerRef = useRef<number | null>(null);
+
+  const libraryBooks = useMemo(() => allBooks ?? [book], [allBooks, book]);
+  const libraryChapters = useMemo(() => allChapters ?? chapters, [allChapters, chapters]);
+
+  const knowledgeLinkIndex = useMemo(
+    () => buildKnowledgeLinkIndex(libraryBooks, libraryChapters),
+    [libraryBooks, libraryChapters]
+  );
+
+  const autoLinkTerms = useMemo(
+    () => getAutoLinkTerms(knowledgeLinkIndex, activeChapter?.id),
+    [knowledgeLinkIndex, activeChapter?.id]
+  );
+
+  const showWikiToast = (msg: string) => {
+    setWikiToast(msg);
+    if (wikiToastTimerRef.current) window.clearTimeout(wikiToastTimerRef.current);
+    wikiToastTimerRef.current = window.setTimeout(() => setWikiToast(''), 2600);
+  };
+
+  const handleWikiLinkClick = (rawTarget: string) => {
+    const resolved = resolveWikiLink(rawTarget, knowledgeLinkIndex);
+    if (!resolved) {
+      showWikiToast(`暂未找到「${rawTarget}」对应的母标题，可在左侧知识库搜索`);
+      return;
+    }
+    if (resolved.bookId === book.id) {
+      const curIdx = sortedChapters.findIndex((c) => c.id === activeChapter?.id);
+      const nextIdx = sortedChapters.findIndex((c) => c.id === resolved.chapterId);
+      setPaneDir(nextIdx >= curIdx ? 'right' : 'left');
+      setChapterId(resolved.chapterId);
+      showWikiToast(`已跳转至「${resolved.title}」`);
+    } else if (onJumpToBook) {
+      onJumpToBook(resolved.bookId, resolved.chapterId, resolved.nodeId);
+    }
+  };
+
+  const richInlineOpts = useMemo(
+    () => ({
+      autoLinkTerms: reciteMode ? undefined : autoLinkTerms,
+      onWikiLinkClick: handleWikiLinkClick,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [reciteMode, autoLinkTerms, knowledgeLinkIndex, book.id, activeChapter?.id]
+  );
   const [editingChapterId, setEditingChapterId] = useState<string | null>(null);
   const [editingChapterTitle, setEditingChapterTitle] = useState('');
   const [typoOpen, setTypoOpen] = useState(false);
@@ -608,19 +669,19 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       .filter((h) => h.blockId === blockId && h.startOffset >= 0 && h.endOffset <= text.length && h.endOffset > h.startOffset)
       .sort((a, b) => a.startOffset - b.startOffset);
 
-    if (hls.length === 0) return renderRichInlineTokens(text, blockId);
+    if (hls.length === 0) return renderRichInlineTokens(text, blockId, richInlineOpts);
     const nodes: React.ReactNode[] = [];
     let cursor = 0;
 
     for (const h of hls) {
       if (h.startOffset < cursor) continue;
       if (h.startOffset > cursor) {
-        nodes.push(renderRichInlineTokens(text.slice(cursor, h.startOffset), `${blockId}-p-${cursor}`));
+        nodes.push(renderRichInlineTokens(text.slice(cursor, h.startOffset), `${blockId}-p-${cursor}`, richInlineOpts));
       }
       nodes.push(renderHighlightButton(h.id, text.slice(h.startOffset, h.endOffset), true, h.source));
       cursor = h.endOffset;
     }
-    if (cursor < text.length) nodes.push(renderRichInlineTokens(text.slice(cursor), `${blockId}-tail`));
+    if (cursor < text.length) nodes.push(renderRichInlineTokens(text.slice(cursor), `${blockId}-tail`, richInlineOpts));
     return nodes;
   };
 
@@ -1128,19 +1189,19 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       cleanText: string;
       spans: Array<{ id: string; start: number; end: number; removable: boolean; source?: Highlight['source'] }>;
     }): React.ReactNode => {
-      if (entry.spans.length === 0) return renderRichInlineTokens(entry.cleanText, entry.blockId);
+      if (entry.spans.length === 0) return renderRichInlineTokens(entry.cleanText, entry.blockId, richInlineOpts);
       const nodes: React.ReactNode[] = [];
       let cursor = 0;
       for (const s of entry.spans) {
         if (s.start < cursor) continue;
         if (s.start > cursor) {
-          nodes.push(renderRichInlineTokens(entry.cleanText.slice(cursor, s.start), `${entry.blockId}-p-${cursor}`));
+          nodes.push(renderRichInlineTokens(entry.cleanText.slice(cursor, s.start), `${entry.blockId}-p-${cursor}`, richInlineOpts));
         }
         nodes.push(renderHighlightButton(s.id, entry.cleanText.slice(s.start, s.end), s.removable, s.source));
         cursor = s.end;
       }
       if (cursor < entry.cleanText.length) {
-        nodes.push(renderRichInlineTokens(entry.cleanText.slice(cursor), `${entry.blockId}-tail`));
+        nodes.push(renderRichInlineTokens(entry.cleanText.slice(cursor), `${entry.blockId}-tail`, richInlineOpts));
       }
       return nodes;
     };
@@ -1200,7 +1261,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             onOpenMindMap={() => setNoteViewStyle('mindmap')}
             renderText={(nodeId, text) => {
               const entry = parsedNoteMap.get(nodeId);
-              return entry ? renderNoteSpans(entry) : renderRichInlineTokens(text, nodeId);
+              return entry ? renderNoteSpans(entry) : renderRichInlineTokens(text, nodeId, richInlineOpts);
             }}
             onMouseUpText={(nodeId, text) => {
               const entry = parsedNoteMap.get(nodeId);
@@ -1283,7 +1344,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                 onOpenMindMap={() => setNoteViewStyle('mindmap')}
                 renderText={(nodeId, text) => {
                   const entry = parsedNoteMap.get(nodeId);
-                  return entry ? renderNoteSpans(entry) : renderRichInlineTokens(text, nodeId);
+                  return entry ? renderNoteSpans(entry) : renderRichInlineTokens(text, nodeId, richInlineOpts);
                 }}
                 onMouseUpText={(nodeId, text) => {
                   const entry = parsedNoteMap.get(nodeId);
@@ -1325,15 +1386,27 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         }}
       >
         <div className="flex items-center justify-between gap-2 pb-1.5">
-        <button
-          type="button"
-          onClick={handleCloseReader}
-          aria-label="返回书架"
-          className="w-9 h-9 rounded-full flex items-center justify-center border-0 bg-transparent cursor-pointer shrink-0"
-          style={{ color: 'var(--ink-primary)' }}
-        >
-          <CaretLeft size={22} />
-        </button>
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleCloseReader}
+            aria-label="返回书架"
+            className="w-9 h-9 rounded-full flex items-center justify-center border-0 bg-transparent cursor-pointer shrink-0"
+            style={{ color: 'var(--ink-primary)' }}
+          >
+            <CaretLeft size={22} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setSidebarOpen((v) => !v)}
+            aria-label="打开知识库侧边栏"
+            title="知识库与全局搜索"
+            className="w-8 h-8 rounded-full flex items-center justify-center border-0 bg-transparent cursor-pointer shrink-0"
+            style={{ color: sidebarOpen ? 'var(--accent)' : 'var(--ink-secondary)' }}
+          >
+            <SidebarSimple size={19} weight={sidebarOpen ? 'fill' : 'regular'} />
+          </button>
+        </div>
 
         {/* Source / Structured Note physical sliding segmented control */}
         <SegmentedControl
@@ -2148,6 +2221,32 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           </div>
         </div>
       </BottomSheet>
+
+      <KnowledgeSidebar
+        open={sidebarOpen}
+        books={libraryBooks}
+        allChapters={libraryChapters}
+        activeBookId={book.id}
+        activeChapterId={activeChapter?.id}
+        onClose={() => setSidebarOpen(false)}
+        onSelectChapter={(chId) => handleSelectChapter(chId)}
+        onJumpToBook={onJumpToBook}
+      />
+
+      {wikiToast && (
+        <div
+          className="fixed left-1/2 -translate-x-1/2 bottom-20 z-50 px-4 py-2 rounded-full animate-pop-in pointer-events-none"
+          style={{
+            background: 'var(--bg-surface)',
+            border: '1px solid var(--hairline)',
+            color: 'var(--ink-primary)',
+            fontSize: '13px',
+            fontFamily: 'var(--font-sans)',
+          }}
+        >
+          {wikiToast}
+        </div>
+      )}
 
       <PdfPageSheet
         open={pdfOpen}

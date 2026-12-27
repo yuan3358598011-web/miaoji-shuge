@@ -42,6 +42,8 @@
   --fmt-teal: #1e5e55;
   --fmt-crimson: #9e3b33;
   --fmt-amber: #8a5a10;
+  --fmt-link: #6c4fa0;
+  --fmt-link-bg: rgba(108, 79, 160, 0.09);
   --select-flash-bg: rgba(29, 29, 31, 0.11);
   --card-shadow: none;
   --book-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.08);
@@ -97,6 +99,8 @@
   --hl-ai-line: rgba(48, 209, 88, 0.58);
   --cloze-bg: #183623;
   --cloze-border: rgba(48, 209, 88, 0.45);
+  --fmt-link: #b89ef0;
+  --fmt-link-bg: rgba(184, 158, 240, 0.14);
   --danger: #ff453a;
   --danger-soft: rgba(255, 69, 58, 0.16);
   --card-shadow: none;
@@ -678,6 +682,36 @@ button:not(:disabled):not(.no-press-scale):active {
 }
 .animate-ring-spin {
   animation: ring-spin 1.15s linear infinite;
+}
+
+.fmt-wikilink {
+  color: var(--fmt-link);
+  background: transparent;
+  border-bottom: 1px solid var(--fmt-link);
+  border-radius: 2px;
+  cursor: pointer;
+  transition: background-color 180ms ease, opacity 180ms ease;
+}
+.fmt-wikilink:hover {
+  background: var(--fmt-link-bg);
+}
+
+/* Mubu-style collapsible left knowledge sidebar */
+.kb-sidebar-panel {
+  transform: translateX(-100%);
+  transition: transform 320ms var(--ease-damped);
+}
+.kb-sidebar-panel[data-open="true"] {
+  transform: translateX(0);
+}
+.kb-sidebar-backdrop {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 240ms ease;
+}
+.kb-sidebar-backdrop[data-open="true"] {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 /* Safe area padding for Android gesture bar & HarmonyOS indicator */
