@@ -3,7 +3,7 @@ import katex from 'katex';
 import {
   CaretLeft,
   List,
-  Sparkle,
+  SlidersHorizontal,
   Eye,
   EyeSlash,
   TextAa,
@@ -30,6 +30,7 @@ import {
   type ChapterRunProgress,
 } from '../../core/ai/aiPipeline';
 import { BottomSheet } from '../ui/BottomSheet';
+import { SegmentedControl } from '../ui/SegmentedControl';
 import { PdfPageSheet } from './PdfPageSheet';
 
 interface ReaderViewProps {
@@ -149,6 +150,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const activeChapter = sortedChapters.find((c) => c.id === chapterId) ?? sortedChapters[0];
 
   const [viewMode, setViewMode] = useState<'source' | 'note' | 'split'>('source');
+  const [paneDir, setPaneDir] = useState<'right' | 'left'>('right');
+  const [isClosing, setIsClosing] = useState(false);
   const [reciteMode, setReciteMode] = useState(initialReciteMode);
   const [revealedIds, setRevealedIds] = useState<Set<string>>(new Set());
   const [maskedCells, setMaskedCells] = useState<Set<string>>(new Set());
@@ -171,6 +174,28 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     startOffset: number;
     endOffset: number;
   } | null>(null);
+
+  const handleCloseReader = () => {
+    if (isClosing) return;
+    setIsClosing(true);
+    window.setTimeout(() => {
+      onBack();
+    }, 190);
+  };
+
+  const handleChangeViewMode = (next: 'source' | 'note' | 'split') => {
+    if (next === viewMode) return;
+    const order = { source: 0, note: 1, split: 2 };
+    setPaneDir(order[next] >= order[viewMode] ? 'right' : 'left');
+    setViewMode(next);
+  };
+
+  const handleSelectChapter = (nextId: string) => {
+    const curIdx = sortedChapters.findIndex((c) => c.id === activeChapter?.id);
+    const nextIdx = sortedChapters.findIndex((c) => c.id === nextId);
+    setPaneDir(nextIdx >= curIdx ? 'right' : 'left');
+    setChapterId(nextId);
+  };
 
   // Anti-idle active recitation timer
   const timerRef = useRef<AntiIdleStudyTimer>(new AntiIdleStudyTimer());
@@ -219,6 +244,47 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     });
   };
 
+  const renderHighlightButton = (id: string, sliceText: string, removable: boolean) => {
+    const isMasked = reciteMode && !revealedIds.has(id);
+    return (
+      <button
+        key={id}
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          if (reciteMode) {
+            toggleReveal(id);
+          } else if (removable && window.confirm('移除这条重点？')) {
+            onRemoveHighlight(id);
+          }
+        }}
+        className={`no-press-scale inline border-0 cursor-pointer align-baseline text-left ${
+          isMasked ? 'px-1 py-0.5 rounded-[5px]' : 'px-0 py-0 mx-0 rounded-[2px]'
+        }`}
+        style={
+          isMasked
+            ? {
+                background: 'var(--cloze-bg)',
+                border: '0.5px solid var(--cloze-border)',
+                color: 'transparent',
+                textShadow: 'none',
+                userSelect: 'none',
+                transition: 'background-color 180ms ease, color 160ms ease, border-color 180ms ease, padding 180ms ease',
+              }
+            : {
+                background: 'var(--highlight-bg)',
+                borderBottom: '1.5px solid var(--highlight-line)',
+                color: 'var(--ink-primary)',
+                transition: 'background-color 180ms ease, color 160ms ease, border-color 180ms ease, padding 180ms ease',
+              }
+        }
+        title={reciteMode ? '点击显隐答案' : removable ? '点击移除重点' : '整理笔记重点'}
+      >
+        {sliceText}
+      </button>
+    );
+  };
+
   const renderHighlightedText = (blockId: string, text: string): React.ReactNode => {
     const hls = chapterHighlights
       .filter((h) => h.blockId === blockId && h.startOffset >= 0 && h.endOffset <= text.length && h.endOffset > h.startOffset)
@@ -233,45 +299,107 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       if (h.startOffset > cursor) {
         nodes.push(text.slice(cursor, h.startOffset));
       }
-      const isMasked = reciteMode && !revealedIds.has(h.id);
-      nodes.push(
-        <button
-          key={h.id}
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            if (reciteMode) {
-              toggleReveal(h.id);
-            } else if (window.confirm('移除这条重点？')) {
-              onRemoveHighlight(h.id);
-            }
-          }}
-          className="inline border-0 px-1 py-0.5 mx-0.5 rounded-[5px] cursor-pointer transition-all duration-200 align-baseline text-left"
-          style={
-            isMasked
-              ? {
-                  background: 'var(--cloze-bg)',
-                  border: '0.5px solid var(--cloze-border)',
-                  color: 'transparent',
-                  textShadow: 'none',
-                  userSelect: 'none',
-                }
-              : {
-                  background: 'var(--highlight-bg)',
-                  borderBottom: '1.5px solid var(--highlight-line)',
-                  color: 'var(--ink-primary)',
-                }
-          }
-          title={reciteMode ? '点击显隐答案' : '点击移除重点'}
-        >
-          {text.slice(h.startOffset, h.endOffset)}
-        </button>
-      );
+      nodes.push(renderHighlightButton(h.id, text.slice(h.startOffset, h.endOffset), true));
       cursor = h.endOffset;
     }
     if (cursor < text.length) nodes.push(text.slice(cursor));
     return nodes;
   };
+
+  const extractStructuredNoteSegments = (
+    chId: string,
+    lineIdx: number,
+    rawBody: string
+  ): { cleanText: string; blockId: string; spans: Array<{ id: string; start: number; end: number; removable: boolean }> } => {
+    const blockId = `note-${chId}-${lineIdx}`;
+    // Strip markdown bold / highlight markers while recording explicit span ranges on cleanText
+    const explicitSpans: Array<{ id: string; start: number; end: number; removable: boolean }> = [];
+    let cleanText = '';
+    const normalizedWikilinks = rawBody.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, target: string, alias?: string) => alias ?? target);
+    const tokenRe = /(==([^=\n]+)==|\*\*([^*\n]+)\*\*)/g;
+    let last = 0;
+    let m: RegExpExecArray | null;
+    while ((m = tokenRe.exec(normalizedWikilinks)) !== null) {
+      cleanText += normalizedWikilinks.slice(last, m.index);
+      const inner = m[2] ?? m[3] ?? '';
+      const start = cleanText.length;
+      cleanText += inner;
+      const end = cleanText.length;
+      const after = normalizedWikilinks.slice(m.index + m[0].length);
+      const isCueBeforeColon = Boolean(m[3]) && /^\s*[:：]/.test(after);
+      if (inner.trim().length >= 2 && !isCueBeforeColon) {
+        explicitSpans.push({ id: `${blockId}-md-${start}`, start, end, removable: false });
+      }
+      last = m.index + m[0].length;
+    }
+    cleanText += normalizedWikilinks.slice(last);
+
+    const spans: Array<{ id: string; start: number; end: number; removable: boolean }> = [];
+    const addIfFree = (cand: { id: string; start: number; end: number; removable: boolean }) => {
+      if (cand.end <= cand.start || cand.start < 0 || cand.end > cleanText.length) return;
+      if (spans.some((s) => !(cand.end <= s.start || cand.start >= s.end))) return;
+      spans.push(cand);
+    };
+
+    // 1) Manual highlights saved directly on this note line
+    chapterHighlights
+      .filter((h) => h.blockId === blockId)
+      .forEach((h) => addIfFree({ id: h.id, start: h.startOffset, end: h.endOffset, removable: true }));
+
+    // 2) Explicit ==highlight== or inline **key** spans
+    explicitSpans.forEach(addIfFree);
+
+    // 3) Concept-definition line: keep cue before colon visible, mask explanation after colon
+    const colonIdx = cleanText.indexOf('：');
+    if (colonIdx > 0 && colonIdx <= 28) {
+      const restStart = colonIdx + 1;
+      const restEnd = cleanText.replace(/[。；！？]+$/, '').length;
+      const rest = cleanText.slice(restStart, restEnd).trim();
+      if (rest.length >= 2) {
+        const leading = cleanText.slice(restStart, restEnd).indexOf(rest);
+        addIfFree({
+          id: `${blockId}-def`,
+          start: restStart + leading,
+          end: restStart + leading + rest.length,
+          removable: false,
+        });
+      }
+    } else {
+      // 4) Sync exact source-highlight phrase matches inside the note line
+      for (const h of chapterHighlights) {
+        if (h.blockId.startsWith('note-') || h.text.trim().length < 2) continue;
+        const pos = cleanText.indexOf(h.text);
+        if (pos >= 0) {
+          addIfFree({ id: `${blockId}-sync-${h.id}`, start: pos, end: pos + h.text.length, removable: false });
+        }
+      }
+    }
+
+    spans.sort((a, b) => a.start - b.start);
+    return { cleanText, blockId, spans };
+  };
+
+  const parsedNoteLines = useMemo(() => {
+    const chId = activeChapter?.id ?? '';
+    const md = activeChapter?.structuredNoteMd ?? '';
+    if (!chId || !md.trim()) return [];
+    return md.split('\n').map((line, idx) => {
+      const t = line.trim();
+      if (!t || t.startsWith('### ') || t.startsWith('## ') || t.startsWith('>')) return null;
+      const isBullet = t.startsWith('- ');
+      const rawBody = isBullet ? t.slice(2) : t;
+      return { idx, isBullet, ...extractStructuredNoteSegments(chId, idx, rawBody) };
+    });
+  }, [activeChapter?.id, activeChapter?.structuredNoteMd, chapterHighlights]);
+
+  const allClozeIds = useMemo(() => {
+    const ids = new Set<string>(chapterHighlights.map((h) => h.id));
+    for (const item of parsedNoteLines) {
+      if (!item) continue;
+      for (const s of item.spans) ids.add(s.id);
+    }
+    return Array.from(ids);
+  }, [chapterHighlights, parsedNoteLines]);
 
   const handleParagraphMouseUp = (blockId: string, fullText: string) => {
     if (reciteMode) return;
@@ -328,15 +456,22 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     }
     if (blk.type === 'table') {
       return (
-        <div key={blk.id} className="my-5 overflow-x-auto rounded-xl" style={{ border: '0.5px solid var(--hairline)' }}>
-          <table className="w-full border-collapse" style={{ fontSize: '14px' }}>
+        <div key={blk.id} className="my-6 overflow-x-auto">
+          <table
+            className="w-full border-collapse"
+            style={{
+              fontSize: '14px',
+              borderTop: '1px solid var(--ink-tertiary)',
+              borderBottom: '1px solid var(--ink-tertiary)',
+            }}
+          >
             <thead>
-              <tr style={{ background: 'var(--bg-subtle)' }}>
+              <tr>
                 {blk.headers.map((h, idx) => (
                   <th
                     key={idx}
                     className="px-3 py-2.5 text-left font-semibold whitespace-nowrap"
-                    style={{ borderBottom: '0.5px solid var(--hairline)' }}
+                    style={{ borderBottom: '0.5px solid var(--hairline)', color: 'var(--ink-primary)' }}
                   >
                     {h}
                   </th>
@@ -362,7 +497,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                             return next;
                           });
                         }}
-                        className={`px-3 py-2.5 ${reciteMode ? 'cursor-pointer' : ''}`}
+                        className={`px-3 py-2.5 transition-colors duration-180 ${reciteMode ? 'cursor-pointer' : ''}`}
                         style={{
                           color: cellMasked ? 'transparent' : 'var(--ink-primary)',
                           background: cellMasked ? 'var(--cloze-bg)' : 'transparent',
@@ -402,33 +537,113 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         </div>
       );
     }
+    const renderNoteSpans = (entry: {
+      blockId: string;
+      cleanText: string;
+      spans: Array<{ id: string; start: number; end: number; removable: boolean }>;
+    }): React.ReactNode => {
+      if (entry.spans.length === 0) return entry.cleanText;
+      const nodes: React.ReactNode[] = [];
+      let cursor = 0;
+      for (const s of entry.spans) {
+        if (s.start < cursor) continue;
+        if (s.start > cursor) nodes.push(entry.cleanText.slice(cursor, s.start));
+        nodes.push(renderHighlightButton(s.id, entry.cleanText.slice(s.start, s.end), s.removable));
+        cursor = s.end;
+      }
+      if (cursor < entry.cleanText.length) nodes.push(entry.cleanText.slice(cursor));
+      return nodes;
+    };
+
+    const lines = md.split('\n');
+    let skippedDuplicateTitle = false;
+    const activeTitleNorm = (activeChapter?.title ?? '').trim();
+
     return (
       <div className="space-y-3" style={{ lineHeight: 1.85 }}>
-        {md.split('\n').map((line, i) => {
+        {lines.map((line, i) => {
           const t = line.trim();
           if (!t) return null;
           if (t.startsWith('### ')) {
             return <h4 key={i} className="mt-5 mb-1.5 font-semibold" style={{ fontSize: '17px' }}>{t.slice(4)}</h4>;
           }
           if (t.startsWith('## ')) {
-            return <h3 key={i} className="mt-6 mb-2 font-semibold" style={{ fontSize: '20px' }}>{t.slice(3)}</h3>;
+            const headingText = t.slice(3).trim();
+            if (viewMode === 'split' && !skippedDuplicateTitle && headingText === activeTitleNorm) {
+              skippedDuplicateTitle = true;
+              return null;
+            }
+            return <h3 key={i} className="mt-2 mb-3 font-semibold" style={{ fontSize: '20px' }}>{headingText}</h3>;
           }
-          if (t.startsWith('- ')) {
+          if (t.startsWith('>')) {
+            const rawQuote = t.replace(/^>\s?/, '');
+            const calloutMatch = rawQuote.match(/^\[!([a-zA-Z]+)\]\s*(.*)$/);
+            if (calloutMatch) {
+              const calloutTitle = calloutMatch[2].trim() || calloutMatch[1].toUpperCase();
+              return (
+                <div
+                  key={i}
+                  className="mt-4 px-3.5 py-2 rounded-r-lg font-medium"
+                  style={{
+                    borderLeft: '2.5px solid var(--accent)',
+                    background: 'var(--bg-subtle)',
+                    fontSize: '14px',
+                    color: 'var(--ink-primary)',
+                  }}
+                >
+                  {calloutTitle}
+                </div>
+              );
+            }
+            const cleanQuote = rawQuote.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, target: string, alias?: string) => alias ?? target);
+            return (
+              <blockquote
+                key={i}
+                className="m-0 pl-3.5 py-1"
+                style={{
+                  borderLeft: '2px solid var(--hairline)',
+                  color: 'var(--ink-secondary)',
+                  fontSize: '15px',
+                }}
+              >
+                {cleanQuote}
+              </blockquote>
+            );
+          }
+          const entry = parsedNoteLines[i];
+          if (!entry) return null;
+          if (entry.isBullet) {
             return (
               <div key={i} className="flex items-start gap-2.5 pl-1">
-                <span className="mt-2.5 w-1.5 h-1.5 rounded-full shrink-0" style={{ background: 'var(--accent)' }} />
-                <span>{t.slice(2).replace(/\*\*/g, '')}</span>
+                <span className="mt-2.5 w-1.5 h-1.5 rounded-full shrink-0" style={{ background: 'var(--ink-tertiary)' }} />
+                <span
+                  className="min-w-0 flex-1"
+                  onMouseUp={() => handleParagraphMouseUp(entry.blockId, entry.cleanText)}
+                >
+                  {renderNoteSpans(entry)}
+                </span>
               </div>
             );
           }
-          return <p key={i} className="my-2">{t.replace(/\*\*/g, '')}</p>;
+          return (
+            <p
+              key={i}
+              className="my-2"
+              onMouseUp={() => handleParagraphMouseUp(entry.blockId, entry.cleanText)}
+            >
+              {renderNoteSpans(entry)}
+            </p>
+          );
         })}
       </div>
     );
   };
 
   return (
-    <div className="min-h-screen relative" style={{ background: 'var(--bg-canvas)' }}>
+    <div
+      className={`min-h-screen relative ${isClosing ? 'animate-book-close' : 'animate-book-open'}`}
+      style={{ background: 'var(--bg-canvas)' }}
+    >
       {/* Floating top translucent reader bar */}
       <header
         className={`fixed top-0 inset-x-0 z-30 flex items-center justify-between gap-2 px-4 pt-safe pb-2.5 transition-transform duration-250 ${
@@ -442,7 +657,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       >
         <button
           type="button"
-          onClick={onBack}
+          onClick={handleCloseReader}
           aria-label="返回书架"
           className="w-9 h-9 rounded-full flex items-center justify-center border-0 bg-transparent cursor-pointer shrink-0"
           style={{ color: 'var(--ink-primary)' }}
@@ -450,35 +665,17 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           <CaretLeft size={22} />
         </button>
 
-        {/* Source / Structured Note segmented pill */}
-        <div
-          className="flex p-0.5 rounded-full"
-          style={{ background: 'var(--bg-subtle)' }}
-        >
-          {[
+        {/* Source / Structured Note physical sliding segmented control */}
+        <SegmentedControl
+          ariaLabel="阅读视图模式"
+          value={viewMode}
+          onChange={handleChangeViewMode}
+          options={[
             { id: 'source', label: '原文' },
             { id: 'note', label: '整理笔记' },
-            { id: 'split', label: '双栏', desktopOnly: true },
-          ].map((item) => {
-            const active = viewMode === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setViewMode(item.id as 'source' | 'note' | 'split')}
-                className={`${item.desktopOnly ? 'hidden lg:inline-flex' : 'inline-flex'} items-center px-3.5 h-8 rounded-full border-0 cursor-pointer`}
-                style={{
-                  fontSize: '13px',
-                  fontWeight: active ? 600 : 400,
-                  background: active ? 'var(--bg-surface)' : 'transparent',
-                  color: active ? 'var(--ink-primary)' : 'var(--ink-secondary)',
-                }}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
+            { id: 'split', label: '双栏', hideBelowLg: true },
+          ]}
+        />
 
         <div className="flex items-center gap-1 shrink-0">
           {book.primaryFormat === 'pdf' && book.sourceBlobIds[0] && (
@@ -514,29 +711,24 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         </div>
       </header>
 
-      {/* Main distraction-free reading surface */}
+      {/* Main distraction-free reading surface (STRICT: font-size has zero transition) */}
       <main
         onClick={() => {
           const sel = window.getSelection()?.toString().trim();
           if (!sel) setChromeVisible((v) => !v);
         }}
-        className={`mx-auto px-6 pt-20 pb-32 ${
+        className={`reader-prose mx-auto px-6 pt-20 pb-32 ${
           viewMode === 'split' ? 'max-w-[1160px]' : 'max-w-[700px]'
         } ${settings.readerFontFamily === 'serif' ? 'font-serif-editorial' : ''}`}
-        style={{ fontSize: `${settings.readerFontSize}px`, color: 'var(--ink-primary)' }}
+        style={{ fontSize: `${settings.readerFontSize}px`, color: 'var(--ink-primary)', transition: 'none' }}
       >
-        {reciteMode && (
-          <div
-            className="mb-6 flex items-center justify-between px-4 py-2 rounded-full tabular-nums"
-            style={{ background: 'var(--accent-soft)', color: 'var(--accent)', fontSize: '13px', fontFamily: 'var(--font-sans)' }}
-          >
-            <span>整书通背中，点击遮罩显隐答案</span>
-            <span>{Math.floor(elapsedSec / 60)}:{String(elapsedSec % 60).padStart(2, '0')}</span>
-          </div>
-        )}
-
         {activeChapter && (
-          <div className={viewMode === 'split' ? 'grid grid-cols-1 lg:grid-cols-2 gap-10' : ''}>
+          <div
+            key={`${activeChapter.id}-${viewMode}`}
+            className={`${paneDir === 'right' ? 'animate-pane-slide-right' : 'animate-pane-slide-left'} ${
+              viewMode === 'split' ? 'grid grid-cols-1 lg:grid-cols-2 gap-10' : ''
+            }`}
+          >
             {(viewMode === 'source' || viewMode === 'split') && (
               <article className="min-w-0">
                 <h1 className="mt-2 mb-6 font-bold leading-snug" style={{ fontSize: '24px' }}>
@@ -551,9 +743,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                 className="min-w-0"
                 style={viewMode === 'split' ? { borderLeft: '0.5px solid var(--hairline)', paddingLeft: '32px' } : undefined}
               >
-                <div className="mb-4 font-sans" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
-                  整理笔记
-                </div>
+                {viewMode === 'split' && (
+                  <h2 className="mt-2 mb-6 font-bold leading-snug" style={{ fontSize: '24px', color: 'var(--ink-primary)' }}>
+                    {activeChapter.title}
+                  </h2>
+                )}
                 {renderStructuredNote(activeChapter.structuredNoteMd)}
               </aside>
             )}
@@ -564,7 +758,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       {/* Text selection floating highlight toolbar */}
       {pendingSelection && activeChapter && (
         <div
-          className="liquid-glass fixed left-1/2 -translate-x-1/2 bottom-24 z-40 flex items-center gap-1 p-1.5 rounded-full"
+          className="liquid-glass animate-pop-in fixed left-1/2 -translate-x-1/2 bottom-24 z-40 flex items-center gap-1 p-1.5 rounded-full"
           style={{ fontFamily: 'var(--font-sans)' }}
         >
           <button
@@ -636,20 +830,30 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           </button>
 
           {reciteMode && (
-            <button
-              type="button"
-              onClick={() => {
-                if (revealedIds.size >= chapterHighlights.length) {
-                  setRevealedIds(new Set());
-                } else {
-                  setRevealedIds(new Set(chapterHighlights.map((h) => h.id)));
-                }
-              }}
-              className="px-3 h-10 rounded-full border-0 bg-transparent cursor-pointer"
-              style={{ color: 'var(--ink-secondary)', fontSize: '13px' }}
-            >
-              {revealedIds.size >= chapterHighlights.length ? '全部遮住' : '全部显示'}
-            </button>
+            <>
+              <span
+                className="px-2 tabular-nums animate-pop-in"
+                style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}
+                title="本次通背有效计时"
+              >
+                {String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:{String(elapsedSec % 60).padStart(2, '0')}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (revealedIds.size >= allClozeIds.length) {
+                    setRevealedIds(new Set());
+                    setMaskedCells(new Set());
+                  } else {
+                    setRevealedIds(new Set(allClozeIds));
+                  }
+                }}
+                className="px-3 h-10 rounded-full border-0 bg-transparent cursor-pointer"
+                style={{ color: 'var(--ink-secondary)', fontSize: '13px' }}
+              >
+                {revealedIds.size >= allClozeIds.length ? '全部遮住' : '全部显示'}
+              </button>
+            </>
           )}
 
           <button
@@ -659,9 +863,9 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               setAiSheetOpen(true);
             }}
             className="flex items-center gap-1.5 px-3.5 h-10 rounded-full border-0 bg-transparent cursor-pointer"
-            style={{ color: 'var(--accent)', fontSize: '14px', fontWeight: 500 }}
+            style={{ color: 'var(--ink-primary)', fontSize: '14px', fontWeight: 500 }}
           >
-            <Sparkle size={18} weight="fill" />
+            <SlidersHorizontal size={18} weight="regular" />
             <span>整理重点</span>
           </button>
         </div>
@@ -677,7 +881,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                 key={ch.id}
                 type="button"
                 onClick={() => {
-                  setChapterId(ch.id);
+                  handleSelectChapter(ch.id);
                   setTocOpen(false);
                 }}
                 className="w-full flex items-center justify-between px-3 py-3.5 bg-transparent border-0 text-left cursor-pointer"
@@ -701,23 +905,15 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         <div className="space-y-5">
           <div className="flex items-center justify-between">
             <span style={{ fontSize: '15px' }}>正文字体</span>
-            <div className="flex p-1 rounded-full" style={{ background: 'var(--bg-subtle)' }}>
-              {([['serif', '衬线宋体'], ['sans', '无衬线黑体']] as const).map(([val, label]) => (
-                <button
-                  key={val}
-                  type="button"
-                  onClick={() => onUpdateSettings({ readerFontFamily: val })}
-                  className="px-4 h-8 rounded-full border-0 cursor-pointer"
-                  style={{
-                    fontSize: '13px',
-                    background: settings.readerFontFamily === val ? 'var(--bg-surface)' : 'transparent',
-                    color: settings.readerFontFamily === val ? 'var(--ink-primary)' : 'var(--ink-secondary)',
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              ariaLabel="正文字体"
+              value={settings.readerFontFamily}
+              onChange={(val) => onUpdateSettings({ readerFontFamily: val })}
+              options={[
+                { id: 'serif', label: '衬线宋体' },
+                { id: 'sans', label: '无衬线黑体' },
+              ]}
+            />
           </div>
           <div className="flex items-center justify-between gap-4">
             <span style={{ fontSize: '15px' }}>字号</span>

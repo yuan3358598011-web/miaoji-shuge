@@ -7,3 +7,5 @@ dist/
 harmonyos/entry/build/
 harmonyos/.hvigor/
 android/app/build/
+*.tsbuildinfo
+.scratch/

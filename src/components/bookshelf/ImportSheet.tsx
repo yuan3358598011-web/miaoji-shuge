@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { UploadSimple, FileText, LinkSimple, WarningCircle } from '@phosphor-icons/react';
 import type { Book, HighlightDensity } from '../../core/domain/types';
 import { BottomSheet } from '../ui/BottomSheet';
+import { SegmentedControl } from '../ui/SegmentedControl';
 
 interface ImportSheetProps {
   open: boolean;
@@ -68,38 +69,22 @@ export const ImportSheet: React.FC<ImportSheetProps> = ({
   return (
     <BottomSheet open={open} onClose={onClose} title={targetBookId ? '追加新材料章节' : '导入学习材料'}>
       <div className="space-y-5">
-        {/* Segmented source selector */}
-        <div
-          className="flex p-1 rounded-full"
-          style={{ background: 'var(--bg-subtle)' }}
-        >
-          {[
+        {/* Segmented source selector with sliding active pill */}
+        <SegmentedControl
+          ariaLabel="导入来源"
+          fullWidth
+          size="md"
+          value={tab}
+          onChange={(next) => {
+            setTab(next);
+            setError('');
+          }}
+          options={[
             { id: 'files', label: '本地文档' },
             { id: 'mubu', label: '幕布导入' },
             { id: 'obsidian', label: 'Obsidian' },
-          ].map((item) => {
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  setTab(item.id as 'files' | 'mubu' | 'obsidian');
-                  setError('');
-                }}
-                className="flex-1 h-9 rounded-full border-0 cursor-pointer transition-colors"
-                style={{
-                  fontSize: '14px',
-                  fontWeight: active ? 600 : 400,
-                  background: active ? 'var(--bg-surface)' : 'transparent',
-                  color: active ? 'var(--ink-primary)' : 'var(--ink-secondary)',
-                }}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
+          ]}
+        />
 
         {/* Target book choice */}
         {!targetBookId && books.length > 0 && (
@@ -130,7 +115,7 @@ export const ImportSheet: React.FC<ImportSheetProps> = ({
         )}
 
         {tab === 'files' && (
-          <>
+          <div key="files" className="space-y-4 animate-pane-fade">
             <label
               onDragOver={(e) => {
                 e.preventDefault();
@@ -201,11 +186,11 @@ export const ImportSheet: React.FC<ImportSheetProps> = ({
                 </div>
               )}
             </div>
-          </>
+          </div>
         )}
 
         {tab === 'mubu' && (
-          <div className="space-y-4">
+          <div key="mubu" className="space-y-4 animate-pane-fade">
             <label
               className="flex items-center justify-center gap-2.5 h-12 rounded-xl cursor-pointer font-medium"
               style={{ background: 'var(--accent)', color: 'var(--accent-ink)', fontSize: '15px' }}
@@ -257,7 +242,7 @@ export const ImportSheet: React.FC<ImportSheetProps> = ({
         )}
 
         {tab === 'obsidian' && (
-          <div className="space-y-4">
+          <div key="obsidian" className="space-y-4 animate-pane-fade">
             <label
               className="flex items-center justify-center gap-2.5 h-12 rounded-xl cursor-pointer font-medium"
               style={{ background: 'var(--accent)', color: 'var(--accent-ink)', fontSize: '15px' }}

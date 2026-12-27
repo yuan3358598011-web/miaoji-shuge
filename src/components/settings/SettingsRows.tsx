@@ -9,18 +9,22 @@ interface SettingsGroupProps {
 
 export const SettingsGroup: React.FC<SettingsGroupProps> = ({ title, footer, children }) => {
   return (
-    <section className="mb-6">
+    <section className="mb-6 animate-shelf-item">
       {title && (
         <h2
           className="m-0 mb-2 px-4 font-semibold tracking-tight"
-          style={{ fontSize: '15px', color: 'var(--ink-secondary)' }}
+          style={{ fontSize: '14px', color: 'var(--ink-secondary)' }}
         >
           {title}
         </h2>
       )}
       <div
-        className="rounded-2xl overflow-hidden"
-        style={{ background: 'var(--bg-surface)' }}
+        className="rounded-[14px] overflow-hidden"
+        style={{
+          background: 'var(--bg-surface)',
+          border: '0.5px solid var(--hairline)',
+          boxShadow: 'var(--card-shadow)',
+        }}
       >
         {children}
       </div>
@@ -68,7 +72,7 @@ export const SettingsRow: React.FC<SettingsRowProps> = ({
         {icon && (
           <span
             className="shrink-0 flex items-center justify-center"
-            style={{ color: danger ? 'var(--danger)' : 'var(--accent)' }}
+            style={{ color: danger ? 'var(--danger)' : 'var(--ink-secondary)' }}
           >
             {icon}
           </span>
@@ -105,7 +109,12 @@ export const SettingsRow: React.FC<SettingsRowProps> = ({
         )}
         {rightElement}
         {onClick && !rightElement && (
-          <CaretRight size={18} weight="regular" className="shrink-0" style={{ color: 'var(--ink-tertiary)' }} />
+          <CaretRight
+            size={17}
+            weight="regular"
+            className="shrink-0 transition-transform duration-180 group-hover:translate-x-0.5"
+            style={{ color: 'var(--ink-tertiary)' }}
+          />
         )}
       </div>
     </div>
@@ -116,7 +125,7 @@ export const SettingsRow: React.FC<SettingsRowProps> = ({
       <button
         type="button"
         onClick={onClick}
-        className="w-full bg-transparent border-0 p-0 cursor-pointer block transition-opacity active:opacity-70"
+        className="group w-full bg-transparent border-0 p-0 cursor-pointer block transition-opacity active:opacity-70"
       >
         {content}
       </button>

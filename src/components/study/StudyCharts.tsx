@@ -171,6 +171,8 @@ const RetentionCurveChart: React.FC<{
         />
         <path
           d={personalPath}
+          pathLength={1}
+          className="animate-chart-line"
           fill="none"
           stroke="var(--accent)"
           strokeWidth="2.5"
@@ -244,6 +246,8 @@ const DailyDurationChart: React.FC<{ slices: StudySessionSlice[]; compact: boole
               width={barW}
               height={barH}
               rx={4}
+              className="animate-chart-bar"
+              style={{ animationDelay: `${i * 45}ms` }}
               fill={d.minutes > 0 ? 'var(--accent)' : 'var(--bg-subtle)'}
             >
               <title>{`${d.label}: ${d.minutes} 分钟`}</title>
@@ -370,7 +374,11 @@ const BookShareChart: React.FC<{
           <div className="w-full h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--bg-subtle)' }}>
             <div
               className="h-full rounded-full"
-              style={{ width: `${Math.max(4, item.pct)}%`, background: 'var(--accent)' }}
+              style={{
+                width: `${Math.max(4, item.pct)}%`,
+                background: 'var(--accent)',
+                transition: 'width 520ms cubic-bezier(0.22, 1, 0.36, 1)',
+              }}
             />
           </div>
         </div>

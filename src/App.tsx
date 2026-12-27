@@ -69,9 +69,21 @@ function downloadBlob(blob: Blob, filename: string): void {
 
 const COVER_VARIANTS: Book['coverVariant'][] = ['ivory', 'linen', 'stone', 'mist', 'slate'];
 
+const TAB_ORDER: Record<MainTab, number> = { bookshelf: 0, study: 1, me: 2 };
+
 export const App: React.FC = () => {
   const [ready, setReady] = useState(false);
   const [activeTab, setActiveTab] = useState<MainTab>('bookshelf');
+  const [tabDir, setTabDir] = useState<'right' | 'left'>('right');
+
+  const handleSelectTab = useCallback(
+    (next: MainTab) => {
+      if (next === activeTab) return;
+      setTabDir(TAB_ORDER[next] >= TAB_ORDER[activeTab] ? 'right' : 'left');
+      setActiveTab(next);
+    },
+    [activeTab]
+  );
 
   const [books, setBooks] = useState<Book[]>([]);
   const [chapters, setChapters] = useState<Chapter[]>([]);
@@ -646,6 +658,10 @@ export const App: React.FC = () => {
         />
       ) : (
         <>
+          <div
+            key={activeTab}
+            className={tabDir === 'right' ? 'animate-tab-slide-right' : 'animate-tab-slide-left'}
+          >
           {activeTab === 'bookshelf' && (
             <BookshelfPage
               books={books}
@@ -774,10 +790,11 @@ export const App: React.FC = () => {
               }}
             />
           )}
+          </div>
 
           <LiquidGlassNav
             activeTab={activeTab}
-            onSelectTab={setActiveTab}
+            onSelectTab={handleSelectTab}
             onOrbAction={handleOrbAction}
             hidden={Boolean(readerState || flashcardQueue)}
           />

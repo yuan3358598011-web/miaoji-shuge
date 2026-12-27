@@ -11,9 +11,10 @@ export async function ensureStarterData(): Promise<void> {
   const settings = await getSettings(db);
   void settings;
 
-  const skillCount = await db.skills.count();
-  if (skillCount === 0) {
-    await db.skills.bulkPut(BUILTIN_SKILLS);
+  const existingSkillIds = new Set((await db.skills.toCollection().primaryKeys()) as string[]);
+  const missingBuiltIns = BUILTIN_SKILLS.filter((s) => !existingSkillIds.has(s.id));
+  if (missingBuiltIns.length > 0) {
+    await db.skills.bulkPut(missingBuiltIns);
   }
 
   const providerCount = await db.providers.count();

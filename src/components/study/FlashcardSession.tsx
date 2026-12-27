@@ -29,6 +29,8 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
   const [index, setIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const [dragX, setDragX] = useState(0);
+  const [exitDir, setExitDir] = useState<-1 | 0 | 1>(0);
+  const [isClosing, setIsClosing] = useState(false);
   const [reviewedCount, setReviewedCount] = useState(0);
   const [passedCount, setPassedCount] = useState(0);
   const [activeSeconds, setActiveSeconds] = useState(0);
@@ -65,31 +67,39 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
   }, []);
 
   const flushAndClose = () => {
-    if (!finishedRef.current) {
-      finishedRef.current = true;
-      const secs = timerRef.current?.tick() ?? activeSeconds;
-      const bookIds = Array.from(new Set(cards.map((c) => c.bookId)));
-      onFinishSession({
-        activeSeconds: secs,
-        cardsReviewed: reviewedCount,
-        cardsPassed: passedCount,
-        bookIds,
-      });
-    }
-    onClose();
+    if (isClosing) return;
+    setIsClosing(true);
+    window.setTimeout(() => {
+      if (!finishedRef.current) {
+        finishedRef.current = true;
+        const secs = timerRef.current?.tick() ?? activeSeconds;
+        const bookIds = Array.from(new Set(cards.map((c) => c.bookId)));
+        onFinishSession({
+          activeSeconds: secs,
+          cardsReviewed: reviewedCount,
+          cardsPassed: passedCount,
+          bookIds,
+        });
+      }
+      onClose();
+    }, 180);
   };
 
   const handleRate = (rating: FsrsRating) => {
-    if (!currentCard) return;
+    if (!currentCard || exitDir !== 0) return;
     timerRef.current?.recordInteraction();
     onRateCard(currentCard, rating);
     setReviewedCount((c) => c + 1);
     if (rating >= 3) {
       setPassedCount((c) => c + 1);
     }
-    setFlipped(false);
-    setDragX(0);
-    setIndex((i) => i + 1);
+    setExitDir(rating === 1 ? -1 : 1);
+    window.setTimeout(() => {
+      setFlipped(false);
+      setDragX(0);
+      setExitDir(0);
+      setIndex((i) => i + 1);
+    }, 170);
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -120,7 +130,7 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col pt-safe pb-safe"
+      className={`fixed inset-0 z-50 flex flex-col pt-safe pb-safe ${isClosing ? 'animate-book-close' : 'animate-book-open'}`}
       style={{ background: 'var(--bg-canvas)', color: 'var(--ink-primary)' }}
     >
       {/* Top minimal bar */}
@@ -147,7 +157,7 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
       {/* Main card area */}
       <main className="flex-1 flex flex-col items-center justify-center px-5 py-4 overflow-hidden">
         {isDone ? (
-          <div className="text-center max-w-sm space-y-4">
+          <div className="text-center max-w-sm space-y-4 animate-pop-in">
             <CheckCircle size={48} weight="fill" style={{ color: 'var(--accent)' }} className="mx-auto" />
             <h2 className="m-0 font-semibold" style={{ fontSize: '22px' }}>
               本轮闪卡自测已完成
@@ -180,11 +190,16 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
             </div>
 
             <div
-              className="card-perspective w-full cursor-pointer select-none"
+              key={currentCard.id}
+              className="card-perspective w-full cursor-pointer select-none animate-card-deal"
               style={{
                 height: '320px',
-                transform: `translateX(${dragX}px) rotate(${dragX * 0.03}deg)`,
-                transition: pointerStartRef.current === null ? 'transform 200ms ease' : 'none',
+                opacity: exitDir !== 0 ? 0 : 1,
+                transform:
+                  exitDir !== 0
+                    ? `translateX(${exitDir * 120}px) rotate(${exitDir * 6}deg)`
+                    : `translateX(${dragX}px) rotate(${dragX * 0.03}deg)`,
+                transition: pointerStartRef.current === null ? 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 170ms ease' : 'none',
               }}
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
@@ -197,7 +212,7 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
               <div className={`card-inner relative w-full h-full ${flipped ? 'is-flipped' : ''}`}>
                 {/* Front */}
                 <div
-                  className="card-face absolute inset-0 rounded-3xl p-7 flex flex-col justify-between"
+                  className="card-face absolute inset-0 rounded-[20px] p-7 flex flex-col justify-between"
                   style={{
                     background: 'var(--bg-surface)',
                     border: '0.5px solid var(--hairline)',
@@ -220,7 +235,7 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
 
                 {/* Back */}
                 <div
-                  className="card-face card-back absolute inset-0 rounded-3xl p-7 flex flex-col justify-between"
+                  className="card-face card-back absolute inset-0 rounded-[20px] p-7 flex flex-col justify-between"
                   style={{
                     background: 'var(--bg-surface)',
                     border: '0.5px solid var(--hairline)',

@@ -87,7 +87,14 @@ export const LiquidGlassNav: React.FC<LiquidGlassNavProps> = ({
                 color: isActive ? 'var(--accent)' : 'var(--ink-secondary)',
               }}
             >
-              <Icon size={21} weight={isActive ? 'fill' : 'regular'} />
+              <Icon
+                size={21}
+                weight={isActive ? 'fill' : 'regular'}
+                style={{
+                  transform: isActive ? 'scale(1.06)' : 'scale(1)',
+                  transition: 'transform 220ms cubic-bezier(0.22, 1.3, 0.36, 1)',
+                }}
+              />
               <span
                 className="leading-none mt-0.5"
                 style={{ fontSize: '13px', fontWeight: isActive ? 600 : 400 }}
@@ -108,9 +115,11 @@ export const LiquidGlassNav: React.FC<LiquidGlassNavProps> = ({
         className="liquid-glass pointer-events-auto flex items-center justify-center w-14 h-14 rounded-full cursor-pointer transition-transform duration-150 active:scale-92 focus:outline-none focus-visible:ring-2"
         style={{ color: 'var(--accent)' }}
       >
-        {activeTab === 'bookshelf' && <Plus size={24} weight="regular" />}
-        {activeTab === 'study' && <Play size={22} weight="fill" />}
-        {activeTab === 'me' && <ArrowsClockwise size={22} weight="regular" />}
+        <span key={activeTab} className="animate-orb-morph flex items-center justify-center">
+          {activeTab === 'bookshelf' && <Plus size={24} weight="regular" />}
+          {activeTab === 'study' && <Play size={22} weight="fill" />}
+          {activeTab === 'me' && <ArrowsClockwise size={22} weight="regular" />}
+        </span>
       </button>
     </div>
   );

@@ -9,10 +9,12 @@ import {
   FilePlus,
   Image as ImageIcon,
   DownloadSimple,
+  CaretUpDown,
 } from '@phosphor-icons/react';
 import type { Book } from '../../core/domain/types';
 import { BookCover } from './BookCover';
 import { BottomSheet } from '../ui/BottomSheet';
+import { WheelPickerSheet, type ShelfFilter } from './WheelPickerSheet';
 
 interface BookshelfPageProps {
   books: Book[];
@@ -25,15 +27,13 @@ interface BookshelfPageProps {
   onExportObsidian: (book: Book) => void;
 }
 
-type ShelfFilter = 'all' | 'recent' | 'local' | 'mubu' | 'obsidian';
-
-const FILTERS: Array<{ id: ShelfFilter; label: string }> = [
-  { id: 'all', label: '全部' },
-  { id: 'recent', label: '最近在背' },
-  { id: 'local', label: '本地文档' },
-  { id: 'mubu', label: '幕布' },
-  { id: 'obsidian', label: 'Obsidian' },
-];
+const SOURCE_LABELS: Record<ShelfFilter, string> = {
+  all: '全部书目',
+  recent: '最近在背',
+  local: '本地文档',
+  mubu: '幕布',
+  obsidian: 'Obsidian',
+};
 
 const VARIANTS: Array<{ id: Book['coverVariant']; label: string; color: string }> = [
   { id: 'ivory', label: '素白', color: '#FAF9F5' },
@@ -55,8 +55,19 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<ShelfFilter>('all');
+  const [tagFilter, setTagFilter] = useState<string>('all');
+  const [wheelOpen, setWheelOpen] = useState(false);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [activeMenuBook, setActiveMenuBook] = useState<Book | null>(null);
+
+  const tagOptions = useMemo(() => {
+    const set = new Set<string>();
+    books.forEach((b) => b.tags.forEach((t) => {
+      const trimmed = t.trim();
+      if (trimmed) set.add(trimmed);
+    }));
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  }, [books]);
 
   const filteredBooks = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -64,6 +75,7 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
       if (filter === 'local' && b.origin !== 'local') return false;
       if (filter === 'mubu' && b.origin !== 'mubu') return false;
       if (filter === 'obsidian' && b.origin !== 'obsidian') return false;
+      if (tagFilter !== 'all' && !b.tags.includes(tagFilter)) return false;
       if (!q) return true;
       return (
         b.title.toLowerCase().includes(q) ||
@@ -77,7 +89,16 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
       list = [...list].sort((a, b) => b.updatedAt - a.updatedAt);
     }
     return list;
-  }, [books, query, filter]);
+  }, [books, query, filter, tagFilter]);
+
+  const activeFilterSummary = useMemo(() => {
+    const srcLabel = SOURCE_LABELS[filter];
+    if (tagFilter === 'all') return srcLabel;
+    if (filter === 'all') return tagFilter;
+    return `${srcLabel} / ${tagFilter}`;
+  }, [filter, tagFilter]);
+
+  const isFiltered = filter !== 'all' || tagFilter !== 'all';
 
   return (
     <div className="w-full max-w-[1040px] mx-auto px-5 pt-safe pb-32">
@@ -119,38 +140,35 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
         </button>
       </div>
 
-      {/* Horizontal filter chips (Google Maps style) */}
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-5">
-        {FILTERS.map((f) => {
-          const active = filter === f.id;
-          return (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => setFilter(f.id)}
-              className="px-4 h-9 rounded-full whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-              style={{
-                fontSize: '14px',
-                fontWeight: active ? 600 : 400,
-                background: active ? 'var(--accent)' : 'var(--bg-surface)',
-                color: active ? 'var(--accent-ink)' : 'var(--ink-secondary)',
-                border: active ? '0.5px solid transparent' : '0.5px solid var(--hairline)',
-              }}
-            >
-              {f.label}
-            </button>
-          );
-        })}
-      </div>
+      {/* WeRead-style page title with compact drum picker trigger */}
+      <div className="flex items-center justify-between gap-3 pt-2 mb-6">
+        <div className="flex items-baseline gap-3 min-w-0">
+          <h1 className="m-0 font-bold tracking-tight shrink-0" style={{ fontSize: '28px' }}>
+            书架
+          </h1>
+          <span className="tabular-nums shrink-0" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
+            共 {filteredBooks.length} 册
+          </span>
+        </div>
 
-      {/* WeRead-style page title */}
-      <div className="flex items-baseline justify-between mb-6">
-        <h1 className="m-0 font-bold tracking-tight" style={{ fontSize: '28px' }}>
-          书架
-        </h1>
-        <span className="tabular-nums" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
-          共 {filteredBooks.length} 册
-        </span>
+        <button
+          type="button"
+          onClick={() => setWheelOpen(true)}
+          aria-label="打开滚筒筛选"
+          className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full cursor-pointer transition-colors shrink-0 max-w-[58%]"
+          style={{
+            fontSize: '14px',
+            fontWeight: isFiltered ? 600 : 400,
+            background: isFiltered ? 'var(--accent-soft)' : 'var(--bg-surface)',
+            color: isFiltered ? 'var(--accent)' : 'var(--ink-secondary)',
+            border: isFiltered ? '0.5px solid var(--cloze-border)' : '0.5px solid var(--hairline)',
+          }}
+        >
+          <span key={`${filter}-${tagFilter}`} className="animate-slot-roll truncate">
+            {activeFilterSummary}
+          </span>
+          <CaretUpDown size={15} weight="regular" className="shrink-0" />
+        </button>
       </div>
 
       {/* Empty state */}
@@ -174,9 +192,16 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
         </div>
       ) : viewMode === 'grid' ? (
         /* WeRead spacious paper book grid */
-        <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-x-5 gap-y-8">
-          {filteredBooks.map((book) => (
-            <div key={book.id} className="group flex flex-col min-w-0">
+        <div
+          key={`grid-${filter}-${tagFilter}`}
+          className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-x-5 gap-y-8"
+        >
+          {filteredBooks.map((book, idx) => (
+            <div
+              key={book.id}
+              className="group flex flex-col min-w-0 animate-shelf-item"
+              style={{ animationDelay: `${Math.min(idx * 28, 220)}ms` }}
+            >
               <button
                 type="button"
                 onClick={() => onOpenBook(book)}
@@ -219,30 +244,29 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
       ) : (
         /* Inset-grouped compact list view */
         <div
-          className="rounded-2xl overflow-hidden"
-          style={{ background: 'var(--bg-surface)', border: '0.5px solid var(--hairline)' }}
+          key={`list-${filter}-${tagFilter}`}
+          className="rounded-[14px] overflow-hidden animate-shelf-item"
+          style={{ background: 'var(--bg-surface)', border: '0.5px solid var(--hairline)', boxShadow: 'var(--card-shadow)' }}
         >
           {filteredBooks.map((book, idx) => (
             <div
               key={book.id}
-              className="flex items-center gap-3.5 px-4 py-3.5"
+              className="flex items-center justify-between gap-3 px-5 py-4 animate-shelf-item"
               style={{
                 borderTop: idx === 0 ? 'none' : '0.5px solid var(--hairline)',
+                animationDelay: `${Math.min(idx * 28, 220)}ms`,
               }}
             >
               <button
                 type="button"
                 onClick={() => onOpenBook(book)}
-                className="flex-1 min-w-0 flex items-center gap-3.5 p-0 bg-transparent border-0 text-left cursor-pointer"
+                className="flex-1 min-w-0 p-0 bg-transparent border-0 text-left cursor-pointer"
               >
-                <BookCover book={book} customCoverUrl={coverUrls[book.id]} size="list" />
-                <div className="min-w-0 flex-1">
-                  <div className="font-medium truncate" style={{ fontSize: '16px', color: 'var(--ink-primary)' }}>
-                    {book.title}
-                  </div>
-                  <div className="mt-1 tabular-nums" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
-                    {book.chapterCount} 章，{book.highlightCount} 重点，掌握 {book.progressPct}%
-                  </div>
+                <div className="font-medium truncate" style={{ fontSize: '16px', color: 'var(--ink-primary)' }}>
+                  {book.title}
+                </div>
+                <div className="mt-1 tabular-nums" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
+                  {book.highlightCount > 0 ? `已掌握 ${book.progressPct}%（共 ${book.highlightCount} 处重点）` : '尚未划重点'}
                 </div>
               </button>
               <button
@@ -364,6 +388,21 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
           </div>
         )}
       </BottomSheet>
+
+      <WheelPickerSheet
+        open={wheelOpen}
+        onClose={() => setWheelOpen(false)}
+        sourceFilter={filter}
+        tagFilter={tagFilter}
+        tagOptions={tagOptions}
+        matchCount={filteredBooks.length}
+        onChangeSource={setFilter}
+        onChangeTag={setTagFilter}
+        onReset={() => {
+          setFilter('all');
+          setTagFilter('all');
+        }}
+      />
     </div>
   );
 };

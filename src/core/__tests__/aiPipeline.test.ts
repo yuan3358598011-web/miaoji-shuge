@@ -6,7 +6,7 @@ import {
   resolveSentenceHighlights,
   runAiBatchForChapters,
 } from '../ai/aiPipeline';
-import { BUILTIN_SKILLS } from '../skills/skillEngine';
+import { BUILTIN_SKILLS, normalizeGitHubSkillUrl, parseSkillMarkdown } from '../skills/skillEngine';
 import { MemoryBookDatabase } from '../storage/db';
 import type { AiProviderConfig, Chapter } from '../domain/types';
 
@@ -136,5 +136,31 @@ describe('High-Hit-Rate KV-Cache AI Pipeline & Wallet Fuse', () => {
     expect(caller).not.toHaveBeenCalled();
 
     await db.delete();
+  });
+
+  it('includes imported GitHub SKILL.md packs and parses GitHub URLs/frontmatter source', () => {
+    expect(BUILTIN_SKILLS.length).toBe(7);
+    const ghSkills = BUILTIN_SKILLS.filter((s) => Boolean(s.sourceRepo));
+    expect(ghSkills.length).toBe(4);
+    expect(normalizeGitHubSkillUrl('Psykt47/anki-flashcard-skill')).toBe(
+      'https://raw.githubusercontent.com/Psykt47/anki-flashcard-skill/main/SKILL.md'
+    );
+    expect(
+      normalizeGitHubSkillUrl('https://github.com/obsidianmd/obsidian-skills/blob/main/plugins/obsidian/skills/obsidian-markdown/SKILL.md')
+    ).toBe(
+      'https://raw.githubusercontent.com/obsidianmd/obsidian-skills/main/plugins/obsidian/skills/obsidian-markdown/SKILL.md'
+    );
+    const parsed = parseSkillMarkdown(`---
+name: 测试技能
+description: 描述文本
+metadata:
+  version: 2.1.0
+  source: https://github.com/Renakoni/note-organizer
+---
+
+正文规范`);
+    expect(parsed.sourceRepo).toBe('Renakoni/note-organizer');
+    expect(parsed.sourceUrl).toBe('https://github.com/Renakoni/note-organizer');
+    expect(parsed.version).toBe('2.1.0');
   });
 });

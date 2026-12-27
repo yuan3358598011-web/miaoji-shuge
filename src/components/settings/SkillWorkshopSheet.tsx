@@ -1,14 +1,17 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   CheckCircle,
+  LinkSimple,
   PencilSimple,
   Plus,
   Trash,
   UploadSimple,
 } from '@phosphor-icons/react';
 import type { SkillPackage } from '../../core/domain/types';
-import { parseSkillMarkdown } from '../../core/skills/skillEngine';
+import { normalizeGitHubSkillUrl, parseSkillMarkdown } from '../../core/skills/skillEngine';
+import { bridgeFetch } from '../../core/platform/nativeBridge';
 import { BottomSheet } from '../ui/BottomSheet';
+import { SegmentedControl } from '../ui/SegmentedControl';
 
 interface SkillWorkshopSheetProps {
   open: boolean;
@@ -31,6 +34,8 @@ version: 1.0.0
 2. 重点标记高频考点、专有名词与易混淆边界条件。
 3. 闪卡提问简洁明确，背面给出精准答案。`;
 
+type SkillFilter = 'all' | 'github' | 'custom';
+
 export const SkillWorkshopSheet: React.FC<SkillWorkshopSheetProps> = ({
   open,
   onClose,
@@ -41,9 +46,19 @@ export const SkillWorkshopSheet: React.FC<SkillWorkshopSheetProps> = ({
   onDeleteSkill,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [filter, setFilter] = useState<SkillFilter>('all');
   const [editingSkill, setEditingSkill] = useState<SkillPackage | null>(null);
   const [rawDraft, setRawDraft] = useState('');
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [ghPanelOpen, setGhPanelOpen] = useState(false);
+  const [ghUrl, setGhUrl] = useState('');
+  const [ghBusy, setGhBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
+  const visibleSkills = useMemo(() => {
+    if (filter === 'github') return skills.filter((s) => Boolean(s.sourceRepo));
+    if (filter === 'custom') return skills.filter((s) => !s.builtIn);
+    return skills;
+  }, [skills, filter]);
 
   const handleUploadMd = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -52,8 +67,41 @@ export const SkillWorkshopSheet: React.FC<SkillWorkshopSheetProps> = ({
     const parsed = parseSkillMarkdown(text);
     await onSaveSkill(parsed);
     await onSelectActiveSkill(parsed.id);
-    setFeedback(`已导入技能包「${parsed.name}」并设为当前默认`);
+    setFeedback({ kind: 'ok', text: `已导入技能包「${parsed.name}」并设为当前默认` });
     e.target.value = '';
+  };
+
+  const handleFetchGitHub = async () => {
+    const rawUrl = normalizeGitHubSkillUrl(ghUrl);
+    if (!rawUrl) return;
+    setGhBusy(true);
+    setFeedback(null);
+    try {
+      const res = await bridgeFetch({ url: rawUrl, method: 'GET' });
+      if (!res.ok || !res.body.trim()) {
+        throw new Error(`HTTP ${res.status}：无法读取该 SKILL.md`);
+      }
+      const parsed = parseSkillMarkdown(res.body);
+      const repoMatch = ghUrl.trim().match(/^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/)
+        ?? rawUrl.match(/raw\.githubusercontent\.com\/([^/\s]+\/[^/\s]+)/i);
+      const enriched: SkillPackage = {
+        ...parsed,
+        sourceRepo: parsed.sourceRepo ?? repoMatch?.[1],
+        sourceUrl: parsed.sourceUrl ?? (repoMatch?.[1] ? `https://github.com/${repoMatch[1]}` : rawUrl),
+      };
+      await onSaveSkill(enriched);
+      await onSelectActiveSkill(enriched.id);
+      setGhUrl('');
+      setGhPanelOpen(false);
+      setFeedback({ kind: 'ok', text: `已从 GitHub 导入「${enriched.name}」并设为默认` });
+    } catch (err) {
+      setFeedback({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'GitHub 拉取失败，请检查网络或链接格式',
+      });
+    } finally {
+      setGhBusy(false);
+    }
   };
 
   const openEditor = (skill?: SkillPackage) => {
@@ -81,10 +129,12 @@ export const SkillWorkshopSheet: React.FC<SkillWorkshopSheetProps> = ({
     const toSave: SkillPackage = {
       ...parsed,
       builtIn: editingSkill.builtIn,
+      sourceRepo: parsed.sourceRepo ?? editingSkill.sourceRepo,
+      sourceUrl: parsed.sourceUrl ?? editingSkill.sourceUrl,
     };
     await onSaveSkill(toSave);
     setEditingSkill(null);
-    setFeedback(`已保存技能包「${toSave.name}」`);
+    setFeedback({ kind: 'ok', text: `已保存技能包「${toSave.name}」` });
   };
 
   return (
@@ -95,31 +145,44 @@ export const SkillWorkshopSheet: React.FC<SkillWorkshopSheetProps> = ({
         title="技能包工坊 (SKILL.md)"
         detent="full"
         headerRight={
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setGhPanelOpen((v) => !v)}
+              className="px-3 h-8 rounded-full border-0 cursor-pointer flex items-center gap-1"
+              style={{
+                fontSize: '13px',
+                background: ghPanelOpen ? 'var(--accent-soft)' : 'var(--bg-subtle)',
+                color: ghPanelOpen ? 'var(--accent)' : 'var(--ink-primary)',
+              }}
+            >
+              <LinkSimple size={15} weight="regular" />
+              <span>GitHub</span>
+            </button>
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="px-3 py-1.5 rounded-full border-0 cursor-pointer flex items-center gap-1.5"
+              className="px-3 h-8 rounded-full border-0 cursor-pointer flex items-center gap-1"
               style={{
                 fontSize: '13px',
                 background: 'var(--bg-subtle)',
                 color: 'var(--ink-primary)',
               }}
             >
-              <UploadSimple size={16} weight="regular" />
+              <UploadSimple size={15} weight="regular" />
               <span>导入</span>
             </button>
             <button
               type="button"
               onClick={() => openEditor()}
-              className="px-3 py-1.5 rounded-full border-0 cursor-pointer flex items-center gap-1.5"
+              className="px-3 h-8 rounded-full border-0 cursor-pointer flex items-center gap-1"
               style={{
                 fontSize: '13px',
                 background: 'var(--accent)',
                 color: 'var(--accent-ink)',
               }}
             >
-              <Plus size={16} weight="regular" />
+              <Plus size={15} weight="regular" />
               <span>新建</span>
             </button>
           </div>
@@ -133,86 +196,158 @@ export const SkillWorkshopSheet: React.FC<SkillWorkshopSheetProps> = ({
           onChange={handleUploadMd}
         />
 
-        {feedback && (
+        {ghPanelOpen && (
           <div
-            className="mb-4 px-3.5 py-2.5 rounded-xl"
-            style={{
-              fontSize: '13px',
-              background: 'var(--accent-soft)',
-              color: 'var(--accent)',
-            }}
+            className="mb-4 p-3.5 rounded-[14px] space-y-2.5 animate-pane-fade"
+            style={{ background: 'var(--bg-subtle)' }}
           >
-            {feedback}
+            <div style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
+              输入仓库简写（如 Psykt47/anki-flashcard-skill）或 GitHub SKILL.md 链接
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={ghUrl}
+                onChange={(e) => setGhUrl(e.target.value)}
+                placeholder="owner/repo 或 https://github.com/..."
+                className="flex-1 h-9 px-3 rounded-xl text-[14px] outline-none"
+                style={{
+                  background: 'var(--bg-surface)',
+                  border: '0.5px solid var(--hairline)',
+                  color: 'var(--ink-primary)',
+                }}
+              />
+              <button
+                type="button"
+                disabled={ghBusy || !ghUrl.trim()}
+                onClick={() => void handleFetchGitHub()}
+                className="px-4 h-9 rounded-xl border-0 cursor-pointer font-medium disabled:opacity-45 shrink-0"
+                style={{ background: 'var(--accent)', color: 'var(--accent-ink)', fontSize: '13px' }}
+              >
+                {ghBusy ? '拉取中…' : '拉取导入'}
+              </button>
+            </div>
           </div>
         )}
 
-        <div className="rounded-2xl overflow-hidden" style={{ background: 'var(--bg-canvas)' }}>
-          {skills.map((skill, idx) => {
-            const isActive = skill.id === activeSkillId;
-            return (
-              <div
-                key={skill.id}
-                className="px-4 py-3.5 flex items-start justify-between gap-3"
-                style={{
-                  borderBottom: idx < skills.length - 1 ? '0.5px solid var(--hairline)' : 'none',
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={() => onSelectActiveSkill(skill.id)}
-                  className="flex-1 text-left bg-transparent border-0 p-0 cursor-pointer min-w-0"
-                >
-                  <div className="flex items-center gap-2">
-                    <span
-                      className="font-medium truncate"
-                      style={{ fontSize: '15px', color: 'var(--ink-primary)' }}
-                    >
-                      {skill.name}
-                    </span>
-                    {isActive && (
-                      <CheckCircle size={18} weight="fill" style={{ color: 'var(--accent)' }} />
-                    )}
-                  </div>
-                  <p
-                    className="m-0 mt-1 leading-relaxed"
-                    style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}
-                  >
-                    {skill.description}
-                  </p>
-                  <div
-                    className="mt-1.5"
-                    style={{ fontSize: '13px', color: 'var(--ink-tertiary)' }}
-                  >
-                    {skill.builtIn ? '内置规范' : '自定义'} 版本 {skill.version}
-                  </div>
-                </button>
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <SegmentedControl
+            ariaLabel="筛选技能包来源"
+            value={filter}
+            onChange={setFilter}
+            options={[
+              { id: 'all', label: `全部 (${skills.length})` },
+              { id: 'github', label: 'GitHub 精选' },
+              { id: 'custom', label: '自定义' },
+            ]}
+          />
+        </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
+        {feedback && (
+          <div
+            className="mb-4 px-3.5 py-2.5 rounded-xl animate-pop-in"
+            style={{
+              fontSize: '13px',
+              background: feedback.kind === 'err' ? 'var(--danger-soft)' : 'var(--accent-soft)',
+              color: feedback.kind === 'err' ? 'var(--danger)' : 'var(--accent)',
+            }}
+          >
+            {feedback.text}
+          </div>
+        )}
+
+        {visibleSkills.length === 0 ? (
+          <div
+            className="py-12 text-center rounded-[14px]"
+            style={{ background: 'var(--bg-canvas)', fontSize: '14px', color: 'var(--ink-secondary)' }}
+          >
+            当前分类下暂无技能包，可点击右上角「GitHub」「导入」或「新建」添加
+          </div>
+        ) : (
+          <div
+            key={filter}
+            className="rounded-[14px] overflow-hidden animate-pane-fade"
+            style={{ background: 'var(--bg-canvas)', border: '0.5px solid var(--hairline)' }}
+          >
+            {visibleSkills.map((skill, idx) => {
+              const isActive = skill.id === activeSkillId;
+              return (
+                <div
+                  key={skill.id}
+                  className="px-4 py-3.5 flex items-start justify-between gap-3"
+                  style={{
+                    borderBottom: idx < visibleSkills.length - 1 ? '0.5px solid var(--hairline)' : 'none',
+                  }}
+                >
                   <button
                     type="button"
-                    aria-label={`编辑 ${skill.name}`}
-                    onClick={() => openEditor(skill)}
-                    className="w-9 h-9 rounded-full border-0 cursor-pointer flex items-center justify-center"
-                    style={{ background: 'var(--bg-subtle)', color: 'var(--ink-secondary)' }}
+                    onClick={() => onSelectActiveSkill(skill.id)}
+                    className="no-press-scale flex-1 text-left bg-transparent border-0 p-0 cursor-pointer min-w-0"
                   >
-                    <PencilSimple size={17} weight="regular" />
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="font-medium truncate"
+                        style={{ fontSize: '15px', color: 'var(--ink-primary)' }}
+                      >
+                        {skill.name}
+                      </span>
+                      {isActive && (
+                        <CheckCircle size={17} weight="fill" style={{ color: 'var(--accent)' }} />
+                      )}
+                    </div>
+                    <p
+                      className="m-0 mt-1 leading-relaxed"
+                      style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}
+                    >
+                      {skill.description}
+                    </p>
+                    <div
+                      className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1"
+                      style={{ fontSize: '13px', color: 'var(--ink-tertiary)' }}
+                    >
+                      <span>{skill.sourceRepo ? 'GitHub 改编' : skill.builtIn ? '内置规范' : '自定义'}</span>
+                      <span>版本 {skill.version}</span>
+                      {skill.sourceRepo && skill.sourceUrl && (
+                        <a
+                          href={skill.sourceUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          style={{ color: 'var(--ink-secondary)', textDecoration: 'underline', textUnderlineOffset: '2px' }}
+                        >
+                          {skill.sourceRepo}
+                        </a>
+                      )}
+                    </div>
                   </button>
-                  {!skill.builtIn && (
+
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
-                      aria-label={`删除 ${skill.name}`}
-                      onClick={() => onDeleteSkill(skill.id)}
-                      className="w-9 h-9 rounded-full border-0 cursor-pointer flex items-center justify-center"
-                      style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}
+                      aria-label={`编辑 ${skill.name}`}
+                      onClick={() => openEditor(skill)}
+                      className="w-8 h-8 rounded-full border-0 cursor-pointer flex items-center justify-center"
+                      style={{ background: 'var(--bg-subtle)', color: 'var(--ink-secondary)' }}
                     >
-                      <Trash size={17} weight="regular" />
+                      <PencilSimple size={16} weight="regular" />
                     </button>
-                  )}
+                    {!skill.builtIn && (
+                      <button
+                        type="button"
+                        aria-label={`删除 ${skill.name}`}
+                        onClick={() => onDeleteSkill(skill.id)}
+                        className="w-8 h-8 rounded-full border-0 cursor-pointer flex items-center justify-center"
+                        style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}
+                      >
+                        <Trash size={16} weight="regular" />
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </BottomSheet>
 
       {/* Nested BottomSheet for editing rawMarkdown */}
@@ -223,17 +358,18 @@ export const SkillWorkshopSheet: React.FC<SkillWorkshopSheetProps> = ({
         detent="full"
       >
         <p className="m-0 mb-3" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
-          支持 YAML Frontmatter（name、description、version）与 Markdown 提示词正文。
+          支持 YAML Frontmatter（name、description、version、source）与 Markdown 提示词正文。
         </p>
         <textarea
           value={rawDraft}
           onChange={(e) => setRawDraft(e.target.value)}
           rows={15}
-          className="w-full rounded-2xl p-4 border-0 outline-none resize-y leading-relaxed"
+          className="w-full rounded-[14px] p-4 border-0 outline-none resize-y leading-relaxed"
           style={{
             fontSize: '14px',
             background: 'var(--bg-canvas)',
             color: 'var(--ink-primary)',
+            border: '0.5px solid var(--hairline)',
           }}
         />
         <div className="flex justify-end gap-3 mt-4">

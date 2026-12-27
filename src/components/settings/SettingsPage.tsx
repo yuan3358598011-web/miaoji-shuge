@@ -7,7 +7,7 @@ import {
   HardDrives,
   Palette,
   PuzzlePiece,
-  Sparkle,
+  Sliders,
 } from '@phosphor-icons/react';
 import type {
   AiProviderConfig,
@@ -128,9 +128,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       {/* 2. 技能包工坊 */}
       <SettingsGroup title="技能包工坊 (SKILL.md)">
         <SettingsRow
-          icon={<Sparkle size={20} weight="regular" />}
+          icon={<Sliders size={20} weight="regular" />}
           title="当前默认技能包"
-          subtitle="决定 AI 整理笔记的结构与划重点标准"
+          subtitle="已内置 4 套 GitHub 开源学习与制卡技能"
           value={activeSkill?.name ?? '未选择'}
           onClick={() => setActiveSheet('skills')}
           showDivider={false}
@@ -178,7 +178,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           style={{ borderBottom: '0.5px solid var(--hairline)' }}
         >
           <div className="flex items-center gap-3 mb-3">
-            <Palette size={20} weight="regular" style={{ color: 'var(--accent)' }} />
+            <Palette size={20} weight="regular" style={{ color: 'var(--ink-secondary)' }} />
             <span className="font-medium" style={{ fontSize: '15px' }}>
               界面主题
             </span>
@@ -220,15 +220,18 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               aria-label="跟随系统深色模式"
               aria-checked={settings.followSystemDark}
               onClick={() => onUpdateSettings({ followSystemDark: !settings.followSystemDark })}
-              className="w-12 h-7 rounded-full border-0 cursor-pointer p-0.5 transition-colors flex items-center"
+              className="no-press-scale relative w-12 h-7 rounded-full border-0 cursor-pointer p-0.5 transition-colors flex items-center shrink-0"
               style={{
                 background: settings.followSystemDark ? 'var(--accent)' : 'var(--bg-subtle)',
-                justifyContent: settings.followSystemDark ? 'flex-end' : 'flex-start',
               }}
             >
               <span
-                className="w-6 h-6 rounded-full block"
-                style={{ background: '#ffffff' }}
+                className="w-6 h-6 rounded-full block shadow-sm"
+                style={{
+                  background: '#ffffff',
+                  transform: `translateX(${settings.followSystemDark ? 20 : 0}px)`,
+                  transition: 'transform 240ms cubic-bezier(0.22, 1.28, 0.36, 1)',
+                }}
               />
             </button>
           }

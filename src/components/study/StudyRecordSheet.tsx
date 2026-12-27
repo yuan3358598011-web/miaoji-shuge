@@ -23,7 +23,7 @@ import {
   EyeSlash,
   PushPin,
   PushPinSlash,
-  Sparkle,
+  Pulse,
 } from '@phosphor-icons/react';
 import type {
   BentoWidgetConfig,
@@ -114,7 +114,7 @@ export const StudyRecordSheet: React.FC<StudyRecordSheetProps> = ({
         >
           <div className="flex items-center justify-between gap-3 mb-2.5">
             <div className="flex items-center gap-2">
-              <Sparkle size={18} weight="fill" style={{ color: 'var(--accent)' }} />
+              <Pulse size={18} weight="regular" style={{ color: 'var(--ink-secondary)' }} />
               <h3 className="m-0 font-semibold" style={{ fontSize: '16px', color: 'var(--ink-primary)' }}>
                 {activeDiagnostics.source === 'ai' ? 'AI 学情诊断' : '离线学情诊断'}
               </h3>
@@ -234,11 +234,13 @@ const SortableBentoCard: React.FC<SortableBentoCardProps> = ({
     useSortable({ id: widget.id });
 
   const style: React.CSSProperties = {
-    transform: CSS.Transform.toString(transform),
+    transform: isDragging ? `${CSS.Transform.toString(transform) ?? ''} scale(1.02)` : CSS.Transform.toString(transform),
     transition,
     background: 'var(--bg-surface)',
     border: '0.5px solid var(--hairline)',
-    opacity: isDragging ? 0.72 : widget.visible ? 1 : 0.55,
+    boxShadow: isDragging ? '0 14px 28px -10px rgba(0,0,0,0.18)' : 'var(--card-shadow)',
+    opacity: isDragging ? 0.9 : widget.visible ? 1 : 0.55,
+    zIndex: isDragging ? 20 : undefined,
   };
 
   const canPin = widget.pinnedToHome || pinnedCount < 2;
@@ -247,7 +249,7 @@ const SortableBentoCard: React.FC<SortableBentoCardProps> = ({
     <div
       ref={setNodeRef}
       style={style}
-      className={`rounded-2xl p-4 ${widget.span === 'full' ? 'sm:col-span-2' : 'sm:col-span-1'}`}
+      className={`rounded-[14px] p-4 ${widget.span === 'full' ? 'sm:col-span-2' : 'sm:col-span-1'}`}
     >
       <div className="flex items-center justify-between gap-2 mb-3">
         <div className="flex items-center gap-1.5 min-w-0">
@@ -316,13 +318,15 @@ const SortableBentoCard: React.FC<SortableBentoCardProps> = ({
       </div>
 
       {widget.visible && (
-        <StudyChart
-          widgetId={widget.id}
-          books={books}
-          cards={cards}
-          slices={slices}
-          logs={logs}
-        />
+        <div className="animate-pane-fade">
+          <StudyChart
+            widgetId={widget.id}
+            books={books}
+            cards={cards}
+            slices={slices}
+            logs={logs}
+          />
+        </div>
       )}
     </div>
   );

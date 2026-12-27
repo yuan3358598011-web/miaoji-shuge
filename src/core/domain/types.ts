@@ -115,6 +115,8 @@ export interface SkillPackage {
   body: string;
   version: string;
   builtIn: boolean;
+  sourceRepo?: string; // e.g. 'Psykt47/anki-flashcard-skill'
+  sourceUrl?: string;  // e.g. 'https://github.com/Psykt47/anki-flashcard-skill'
   updatedAt: number;
 }
 

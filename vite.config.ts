@@ -10,6 +10,11 @@ export default defineConfig({
     outDir: 'dist',
     assetsInlineLimit: 4096,
   },
+  server: {
+    watch: {
+      ignored: ['**/harmonyos/**', '**/dist/**', '**/*.tsbuildinfo'],
+    },
+  },
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],

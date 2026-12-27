@@ -68,59 +68,54 @@ export const StudyPage: React.FC<StudyPageProps> = ({
 
   return (
     <div className="max-w-3xl mx-auto px-5 pt-6 pb-36 space-y-6">
-      {/* Page Title */}
-      <h1 className="m-0 font-bold tracking-tight" style={{ fontSize: '28px', color: 'var(--ink-primary)' }}>
-        背书
-      </h1>
-
-      {/* Part A: Top quiet white pulse card */}
-      <section
-        className="rounded-3xl p-5 space-y-5"
-        style={{
-          background: 'var(--bg-surface)',
-          border: '0.5px solid var(--hairline)',
-        }}
-      >
+      {/* Page Title & Open-Canvas Study Duration Header (no heavy box cage) */}
+      <section className="space-y-5 animate-shelf-item">
         <div className="flex items-start justify-between gap-4">
-          <div className="space-y-1">
-            <div style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
-              累计有效背书
-            </div>
-            <div className="flex items-baseline gap-2">
+          <div className="space-y-1.5">
+            <h1 className="m-0 font-bold tracking-tight" style={{ fontSize: '28px', color: 'var(--ink-primary)' }}>
+              背书
+            </h1>
+            <div className="flex items-baseline gap-2 pt-1">
               <span
                 className="font-bold tabular-nums leading-none"
-                style={{ fontSize: '36px', color: 'var(--ink-primary)' }}
+                style={{ fontSize: '38px', color: 'var(--ink-primary)' }}
               >
                 {totalHours}
               </span>
               <span style={{ fontSize: '15px', color: 'var(--ink-secondary)' }}>
                 小时
               </span>
-            </div>
-            <div className="tabular-nums" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
-              今日已背 {todayMinutes} 分钟
+              <span className="ml-2 tabular-nums" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
+                今日已背 {todayMinutes} 分钟
+              </span>
             </div>
           </div>
 
           <button
             type="button"
             onClick={() => setRecordOpen(true)}
-            className="inline-flex items-center gap-1 px-3.5 py-2 rounded-full border-0 cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1 px-3.5 h-9 rounded-full border-0 cursor-pointer shrink-0 mt-1"
             style={{
-              background: 'var(--bg-subtle)',
+              background: 'var(--bg-surface)',
+              border: '0.5px solid var(--hairline)',
+              boxShadow: 'var(--card-shadow)',
               color: 'var(--ink-primary)',
               fontSize: '14px',
             }}
           >
             背书记录
-            <CaretRight size={16} weight="regular" />
+            <CaretRight size={15} weight="regular" style={{ color: 'var(--ink-secondary)' }} />
           </button>
         </div>
 
         {pinnedWidgets.length > 0 && (
           <div
-            className={`grid gap-4 pt-4 ${pinnedWidgets.length === 2 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}
-            style={{ borderTop: '0.5px solid var(--hairline)' }}
+            className={`rounded-[14px] p-4 grid gap-5 ${pinnedWidgets.length === 2 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}
+            style={{
+              background: 'var(--bg-surface)',
+              border: '0.5px solid var(--hairline)',
+              boxShadow: 'var(--card-shadow)',
+            }}
           >
             {pinnedWidgets.map((w) => (
               <div key={w.id} className="space-y-2 min-w-0">
@@ -143,16 +138,18 @@ export const StudyPage: React.FC<StudyPageProps> = ({
 
       {/* Part B: Primary FSRS due queue card + Full-book recitation list */}
       <section
-        className="rounded-3xl p-5 flex items-center justify-between gap-4"
+        className="rounded-[14px] p-4 sm:p-5 flex items-center justify-between gap-4 animate-shelf-item"
         style={{
           background: 'var(--bg-surface)',
           border: '0.5px solid var(--hairline)',
+          boxShadow: 'var(--card-shadow)',
+          animationDelay: '60ms',
         }}
       >
         <div className="space-y-1 min-w-0">
           <div className="flex items-center gap-2">
-            <Cards size={20} weight="regular" style={{ color: 'var(--accent)' }} />
-            <h2 className="m-0 font-semibold" style={{ fontSize: '18px', color: 'var(--ink-primary)' }}>
+            <Cards size={19} weight="regular" style={{ color: 'var(--ink-secondary)' }} />
+            <h2 className="m-0 font-semibold" style={{ fontSize: '17px', color: 'var(--ink-primary)' }}>
               今日待复习
             </h2>
           </div>
@@ -167,29 +164,30 @@ export const StudyPage: React.FC<StudyPageProps> = ({
           type="button"
           disabled={dueCards.length === 0}
           onClick={() => onStartDueReview()}
-          className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full border-0 font-medium cursor-pointer shrink-0 disabled:opacity-40"
+          className="inline-flex items-center gap-1.5 px-4 h-10 rounded-full border-0 font-medium cursor-pointer shrink-0 disabled:opacity-40"
           style={{
             background: 'var(--accent)',
             color: 'var(--accent-ink)',
-            fontSize: '15px',
+            fontSize: '14px',
           }}
         >
-          <Play size={16} weight="fill" />
+          <Play size={15} weight="fill" />
           开始复习
         </button>
       </section>
 
-      <section className="space-y-3">
-        <h2 className="m-0 font-semibold px-1" style={{ fontSize: '20px', color: 'var(--ink-primary)' }}>
+      <section className="space-y-2.5 animate-shelf-item" style={{ animationDelay: '110ms' }}>
+        <h2 className="m-0 font-semibold px-1" style={{ fontSize: '17px', color: 'var(--ink-primary)' }}>
           按书本整书通背
         </h2>
 
         {books.length === 0 ? (
           <div
-            className="rounded-3xl p-6 text-center"
+            className="rounded-[14px] p-6 text-center"
             style={{
               background: 'var(--bg-surface)',
               border: '0.5px solid var(--hairline)',
+              boxShadow: 'var(--card-shadow)',
               fontSize: '14px',
               color: 'var(--ink-secondary)',
             }}
@@ -198,10 +196,11 @@ export const StudyPage: React.FC<StudyPageProps> = ({
           </div>
         ) : (
           <div
-            className="rounded-3xl overflow-hidden"
+            className="rounded-[14px] overflow-hidden"
             style={{
               background: 'var(--bg-surface)',
               border: '0.5px solid var(--hairline)',
+              boxShadow: 'var(--card-shadow)',
             }}
           >
             {books.map((book, idx) => (

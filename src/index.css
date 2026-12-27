@@ -24,6 +24,7 @@
   --cloze-border: rgba(30, 94, 85, 0.42);
   --danger: #b42318;
   --danger-soft: rgba(180, 35, 24, 0.1);
+  --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
   --book-shadow: 0 10px 22px -8px rgba(0, 0, 0, 0.12), 0 2px 4px rgba(0, 0, 0, 0.04);
   --font-sans: -apple-system, BlinkMacSystemFont, "HarmonyOS Sans SC", "PingFang SC", "MiSans", "Microsoft YaHei UI", sans-serif;
   --font-serif: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "STSong", "LXGW WenKai", Georgia, serif;
@@ -70,6 +71,7 @@
   --cloze-border: rgba(48, 209, 88, 0.45);
   --danger: #ff453a;
   --danger-soft: rgba(255, 69, 58, 0.16);
+  --card-shadow: none;
   --book-shadow: 0 12px 26px -8px rgba(0, 0, 0, 0.65);
 }
 
@@ -103,8 +105,29 @@ body,
   color: var(--ink-primary);
   font-family: var(--font-sans);
   font-size: 15px;
+  transition: background-color 220ms ease, color 180ms ease;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* Global tactile press feedback (opt out via .no-press-scale) */
+button:not(:disabled):not(.no-press-scale) {
+  transition:
+    transform 160ms cubic-bezier(0.22, 1.25, 0.36, 1),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 160ms ease,
+    opacity 160ms ease,
+    box-shadow 180ms ease;
+}
+button:not(:disabled):not(.no-press-scale):active {
+  transform: scale(0.972);
+}
+
+/* STRICT USER REQUIREMENT: Font size adjustments MUST happen instantaneously with zero transition */
+.reader-prose,
+.reader-prose * {
+  transition-property: background-color, border-color, color, opacity, transform, box-shadow, filter, padding !important;
 }
 
 ::selection {
@@ -157,20 +180,244 @@ body,
   scrollbar-width: none;
 }
 
-/* Smooth spring drawer transition */
+/* Smooth spring drawer & backdrop enter/exit transitions */
+@keyframes backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes backdrop-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+.animate-backdrop-in {
+  animation: backdrop-in 220ms ease-out both;
+}
+.animate-backdrop-out {
+  animation: backdrop-out 200ms ease-in both;
+}
+
 @keyframes sheet-rise {
   from {
-    transform: translateY(32px);
-    opacity: 0;
+    transform: translateY(100%);
+    opacity: 0.9;
   }
   to {
     transform: translateY(0);
     opacity: 1;
   }
 }
-
+@keyframes sheet-sink {
+  from {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  to {
+    transform: translateY(100%);
+    opacity: 0.85;
+  }
+}
 .animate-sheet-rise {
-  animation: sheet-rise 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: sheet-rise 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.animate-sheet-sink {
+  animation: sheet-sink 220ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+/* Book & Flashcard full-screen open / close transitions */
+@keyframes book-open {
+  from {
+    opacity: 0;
+    transform: scale(0.962) translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes book-close {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.972) translateY(12px);
+  }
+}
+.animate-book-open {
+  animation: book-open 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.animate-book-close {
+  animation: book-close 200ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+/* Smooth switching animations for bookshelf items, directional tabs, panes, and overlays */
+@keyframes shelf-item-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-shelf-item {
+  animation: shelf-item-enter 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes tab-slide-right {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes tab-slide-left {
+  from {
+    opacity: 0;
+    transform: translateX(-18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-tab-enter,
+.animate-tab-slide-right {
+  animation: tab-slide-right 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.animate-tab-slide-left {
+  animation: tab-slide-left 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes pane-slide-right {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes pane-slide-left {
+  from {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes pane-fade {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-pane-slide-right {
+  animation: pane-slide-right 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.animate-pane-slide-left {
+  animation: pane-slide-left 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.animate-pane-fade {
+  animation: pane-fade 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-pop-in {
+  animation: pop-in 220ms cubic-bezier(0.22, 1.28, 0.36, 1) both;
+}
+
+@keyframes orb-morph {
+  from {
+    opacity: 0;
+    transform: scale(0.68) rotate(-18deg);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-orb-morph {
+  animation: orb-morph 260ms cubic-bezier(0.22, 1.3, 0.36, 1) both;
+}
+
+@keyframes card-deal {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-card-deal {
+  animation: card-deal 280ms cubic-bezier(0.22, 1.15, 0.36, 1) both;
+}
+
+@keyframes chart-line-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.animate-chart-line {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: chart-line-draw 720ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes chart-bar-grow {
+  from {
+    transform: scaleY(0);
+    opacity: 0.4;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+.animate-chart-bar {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: chart-bar-grow 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes slot-roll {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-slot-roll {
+  animation: slot-roll 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* 3D Flashcard perspective flip */
@@ -193,7 +440,25 @@ body,
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .animate-backdrop-in,
+  .animate-backdrop-out,
   .animate-sheet-rise,
+  .animate-sheet-sink,
+  .animate-book-open,
+  .animate-book-close,
+  .animate-shelf-item,
+  .animate-tab-enter,
+  .animate-tab-slide-right,
+  .animate-tab-slide-left,
+  .animate-pane-slide-right,
+  .animate-pane-slide-left,
+  .animate-pane-fade,
+  .animate-pop-in,
+  .animate-orb-morph,
+  .animate-card-deal,
+  .animate-chart-line,
+  .animate-chart-bar,
+  .animate-slot-roll,
   .card-inner {
     animation: none !important;
     transition: none !important;
