@@ -21,7 +21,10 @@ export function getFormatWrapper(
     case 'strike':
       return { prefix: '~~', suffix: '~~' };
     case 'highlight':
-      return { prefix: '==', suffix: '==' };
+      if (!action.color || action.color === 'amber') {
+        return { prefix: '==', suffix: '==' };
+      }
+      return { prefix: `<span class="fmt-hl-${action.color}">`, suffix: '</span>' };
     case 'code':
       return { prefix: '`', suffix: '`' };
     case 'wikilink':
@@ -183,7 +186,7 @@ export function renderRichInlineTokens(
     } else if (match[4] !== undefined) {
       nodes.push(<mark key={key} className="fmt-hl">{match[4]}</mark>);
     } else if (match[5] !== undefined) {
-      nodes.push(<strong key={key} className="font-semibold">{match[5]}</strong>);
+      nodes.push(<strong key={key} className="fmt-b font-bold">{match[5]}</strong>);
     } else if (match[6] !== undefined) {
       nodes.push(<span key={key} className="fmt-s">{match[6]}</span>);
     } else if (match[7] !== undefined) {
@@ -238,7 +241,7 @@ export function inlineTokensToHtml(text: string): string {
     } else if (match[4] !== undefined) {
       out += `<mark class="fmt-hl">${inlineTokensToHtml(match[4])}</mark>`;
     } else if (match[5] !== undefined) {
-      out += `<strong class="font-semibold">${inlineTokensToHtml(match[5])}</strong>`;
+      out += `<strong class="fmt-b font-bold">${inlineTokensToHtml(match[5])}</strong>`;
     } else if (match[6] !== undefined) {
       out += `<span class="fmt-s">${inlineTokensToHtml(match[6])}</span>`;
     } else if (match[7] !== undefined) {
@@ -274,10 +277,17 @@ function serializeDomNode(node: Node): string {
   const inner = Array.from(el.childNodes).map(serializeDomNode).join('');
   if (!inner) return '';
 
-  if (tag === 'MARK' || el.classList.contains('fmt-hl')) {
+  // Check colored highlight spans BEFORE generic MARK/fmt-hl
+  const hlColorClass = Array.from(el.classList).find((c) =>
+    c === 'fmt-hl-teal' || c === 'fmt-hl-crimson' || c === 'fmt-hl-slate'
+  );
+  if (hlColorClass) {
+    return `<span class="${hlColorClass}">${inner}</span>`;
+  }
+  if (tag === 'MARK' || el.classList.contains('fmt-hl') || el.classList.contains('fmt-hl-amber')) {
     return `==${inner}==`;
   }
-  if (tag === 'STRONG' || tag === 'B') {
+  if (tag === 'STRONG' || tag === 'B' || el.classList.contains('fmt-b')) {
     return `**${inner}**`;
   }
   if (tag === 'EM' || tag === 'I' || el.classList.contains('fmt-i')) {

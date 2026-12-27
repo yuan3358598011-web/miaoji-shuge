@@ -21,12 +21,22 @@ import {
   LinkSimple,
 } from '@phosphor-icons/react';
 
+export type HighlightSwatch = 'amber' | 'teal' | 'crimson' | 'slate';
+
+let lastToolbarTapAt = 0;
+export function markToolbarTap(): void {
+  lastToolbarTapAt = Date.now();
+}
+export function isToolbarTapRecent(ms = 450): boolean {
+  return Date.now() - lastToolbarTapAt < ms;
+}
+
 export type InlineFormatAction =
   | { type: 'bold' }
   | { type: 'italic' }
   | { type: 'underline' }
   | { type: 'strike' }
-  | { type: 'highlight' }
+  | { type: 'highlight'; color?: HighlightSwatch }
   | { type: 'code' }
   | { type: 'wikilink' }
   | { type: 'clearFormat' }
@@ -57,6 +67,13 @@ const COLOR_DOTS: Array<{ id: 'default' | 'teal' | 'crimson' | 'amber'; label: s
   { id: 'amber', label: '琥珀', color: 'var(--fmt-amber)' },
 ];
 
+const HIGHLIGHT_SWATCHES: Array<{ id: HighlightSwatch; label: string; bg: string; line: string }> = [
+  { id: 'amber', label: '琥珀黄高亮', bg: 'var(--hl-swatch-amber-bg)', line: 'var(--hl-swatch-amber-line)' },
+  { id: 'teal', label: '黛青绿高亮（AI同款）', bg: 'var(--hl-swatch-teal-bg)', line: 'var(--hl-swatch-teal-line)' },
+  { id: 'crimson', label: '朱砂红高亮', bg: 'var(--hl-swatch-crimson-bg)', line: 'var(--hl-swatch-crimson-line)' },
+  { id: 'slate', label: '石板灰高亮（规则同款）', bg: 'var(--hl-swatch-slate-bg)', line: 'var(--hl-swatch-slate-line)' },
+];
+
 /**
  * Full Mubu-parity+ two-row animated formatting & outline toolbar.
  * Uses CSS grid-row + damped spring pop transition so lock/unlock animates smoothly.
@@ -68,10 +85,16 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
   const [tableMenuOpen, setTableMenuOpen] = React.useState(false);
   const [tableRows, setTableRows] = React.useState(3);
   const [tableCols, setTableCols] = React.useState(3);
+  const [activeHl, setActiveHl] = React.useState<HighlightSwatch>('amber');
 
   React.useEffect(() => {
     if (!visible) setTableMenuOpen(false);
   }, [visible]);
+
+  const fire = (action: InlineFormatAction) => {
+    markToolbarTap();
+    onAction(action);
+  };
 
   const iconBtnClass =
     'w-8 h-8 rounded-full border-0 bg-transparent cursor-pointer flex items-center justify-center shrink-0 hover:bg-black/5';
@@ -82,8 +105,17 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
       data-open={visible ? 'true' : 'false'}
       aria-hidden={!visible}
       style={{ touchAction: 'manipulation' }}
-      onMouseDown={(e) => e.preventDefault()}
-      onPointerDown={(e) => e.preventDefault()}
+      onMouseDown={(e) => {
+        markToolbarTap();
+        e.preventDefault();
+      }}
+      onPointerDown={(e) => {
+        markToolbarTap();
+        e.preventDefault();
+      }}
+      onTouchStart={() => {
+        markToolbarTap();
+      }}
     >
       <div className="toolbar-collapse-inner">
         <div
@@ -93,27 +125,27 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
             borderTop: '0.5px solid var(--hairline)',
           }}
         >
-          {/* Row 1: Rich text formatting (Mubu parity+) */}
+          {/* Row 1: Rich text formatting (Mubu parity+ & AI highlight color parity) */}
           <div className="flex items-center gap-0.5 px-1 h-8 overflow-x-auto no-scrollbar max-w-full">
-            <button type="button" onClick={() => onAction({ type: 'bold' })} aria-label="加粗" title="加粗 (**文字**)" className={iconBtnClass} style={{ color: 'var(--ink-primary)' }}>
-              <TextB size={16} />
+            <button type="button" onClick={() => fire({ type: 'bold' })} aria-label="加粗" title="加粗 (**文字**)" className={iconBtnClass} style={{ color: 'var(--ink-primary)' }}>
+              <TextB size={16} weight="bold" />
             </button>
-            <button type="button" onClick={() => onAction({ type: 'italic' })} aria-label="斜体" title="斜体 (*文字*)" className={iconBtnClass} style={{ color: 'var(--ink-primary)' }}>
+            <button type="button" onClick={() => fire({ type: 'italic' })} aria-label="斜体" title="斜体 (*文字*)" className={iconBtnClass} style={{ color: 'var(--ink-primary)' }}>
               <TextItalic size={16} />
             </button>
-            <button type="button" onClick={() => onAction({ type: 'underline' })} aria-label="下划线" title="下划线" className={iconBtnClass} style={{ color: 'var(--ink-primary)' }}>
+            <button type="button" onClick={() => fire({ type: 'underline' })} aria-label="下划线" title="下划线" className={iconBtnClass} style={{ color: 'var(--ink-primary)' }}>
               <TextUnderline size={16} />
             </button>
-            <button type="button" onClick={() => onAction({ type: 'strike' })} aria-label="删除线" title="删除线" className={iconBtnClass} style={{ color: 'var(--ink-primary)' }}>
+            <button type="button" onClick={() => fire({ type: 'strike' })} aria-label="删除线" title="删除线" className={iconBtnClass} style={{ color: 'var(--ink-primary)' }}>
               <TextStrikethrough size={16} />
             </button>
 
             <span className="w-px h-3.5 mx-1 shrink-0" style={{ background: 'var(--hairline)' }} />
 
-            <button type="button" onClick={() => onAction({ type: 'size', size: 'sm' })} aria-label="小号字" title="小号注记" className="px-1.5 h-7 rounded-full border-0 bg-transparent cursor-pointer shrink-0 font-medium" style={{ color: 'var(--ink-secondary)', fontSize: '13px' }}>
+            <button type="button" onClick={() => fire({ type: 'size', size: 'sm' })} aria-label="小号字" title="小号注记" className="px-1.5 h-7 rounded-full border-0 bg-transparent cursor-pointer shrink-0 font-medium" style={{ color: 'var(--ink-secondary)', fontSize: '13px' }}>
               小
             </button>
-            <button type="button" onClick={() => onAction({ type: 'size', size: 'lg' })} aria-label="大号字" title="大号强调" className="px-1.5 h-7 rounded-full border-0 bg-transparent cursor-pointer shrink-0 font-semibold" style={{ color: 'var(--ink-primary)', fontSize: '15px' }}>
+            <button type="button" onClick={() => fire({ type: 'size', size: 'lg' })} aria-label="大号字" title="大号强调" className="px-1.5 h-7 rounded-full border-0 bg-transparent cursor-pointer shrink-0 font-semibold" style={{ color: 'var(--ink-primary)', fontSize: '15px' }}>
               大
             </button>
 
@@ -123,7 +155,7 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
               <button
                 key={c.id}
                 type="button"
-                onClick={() => onAction({ type: 'color', color: c.id })}
+                onClick={() => fire({ type: 'color', color: c.id })}
                 aria-label={`文字颜色 ${c.label}`}
                 title={`文字色：${c.label}`}
                 className="w-7 h-7 rounded-full border-0 bg-transparent cursor-pointer flex items-center justify-center shrink-0"
@@ -136,17 +168,49 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
 
             <button
               type="button"
-              onClick={() => onAction({ type: 'highlight' })}
+              onClick={() => fire({ type: 'highlight', color: activeHl })}
               aria-label="背景高亮并设为重点"
-              title="荧光背景（自动同步为重点）"
-              className="inline-flex items-center gap-1 px-2.5 h-7 rounded-full border-0 cursor-pointer shrink-0 font-medium"
-              style={{ background: 'var(--accent-soft)', color: 'var(--accent)', fontSize: '13px' }}
+              title="背景高亮（自动同步为背诵重点）"
+              className="inline-flex items-center gap-1 px-2 h-7 rounded-full border-0 cursor-pointer shrink-0 font-medium"
+              style={{
+                background: HIGHLIGHT_SWATCHES.find((s) => s.id === activeHl)?.bg ?? 'var(--hl-swatch-amber-bg)',
+                borderBottom: `1.5px solid ${HIGHLIGHT_SWATCHES.find((s) => s.id === activeHl)?.line ?? 'var(--hl-swatch-amber-line)'}`,
+                color: 'var(--ink-primary)',
+                fontSize: '13px',
+              }}
             >
               <HighlighterCircle size={15} />
               <span>高亮</span>
             </button>
+            <div className="flex items-center gap-0.5 ml-0.5 shrink-0">
+              {HIGHLIGHT_SWATCHES.map((s) => {
+                const selected = activeHl === s.id;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveHl(s.id);
+                      fire({ type: 'highlight', color: s.id });
+                    }}
+                    aria-label={s.label}
+                    title={s.label}
+                    className="w-6 h-6 rounded-full border-0 bg-transparent cursor-pointer flex items-center justify-center shrink-0"
+                  >
+                    <span
+                      className="w-4 h-4 rounded-sm block"
+                      style={{
+                        background: s.bg,
+                        borderBottom: `2px solid ${s.line}`,
+                        boxShadow: selected ? '0 0 0 1.5px var(--ink-primary)' : '0 0 0 0.5px var(--hairline)',
+                      }}
+                    />
+                  </button>
+                );
+              })}
+            </div>
 
-            <button type="button" onClick={() => onAction({ type: 'clearFormat' })} aria-label="清除格式" title="清除选中文本或当前节点格式" className={iconBtnClass} style={{ color: 'var(--ink-secondary)' }}>
+            <button type="button" onClick={() => fire({ type: 'clearFormat' })} aria-label="清除格式" title="清除选中文本或当前节点格式" className={iconBtnClass} style={{ color: 'var(--ink-secondary)' }}>
               <Eraser size={16} />
             </button>
           </div>

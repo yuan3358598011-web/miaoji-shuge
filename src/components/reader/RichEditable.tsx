@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import type { InlineFormatAction } from './FormattingToolbar';
+import { isToolbarTapRecent, type InlineFormatAction } from './FormattingToolbar';
 import { htmlToInlineMarkdown, inlineTokensToHtml } from './RichTextInline';
 
 export interface FormatApplyResult {
@@ -17,7 +17,6 @@ export interface RichEditorHandle {
   saveSelection: () => void;
   restoreSelection: () => boolean;
   applyFormat: (action: InlineFormatAction) => FormatApplyResult | null;
-  // Optional outline structural actions
   addChild?: () => void;
   indent?: () => void;
   outdent?: () => void;
@@ -57,6 +56,45 @@ function getCleanOffset(root: HTMLElement, targetNode: Node, targetOffset: numbe
   return pre.toString().length;
 }
 
+/**
+ * Restore a DOM Selection Range covering exact clean-text character offsets [start, end]
+ * inside `root` after DOM unwrap/normalize operations.
+ */
+function restoreCleanCharRange(root: HTMLElement, start: number, end: number): Range | null {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let pos = 0;
+  let startNode: Node | null = null;
+  let startOff = 0;
+  let endNode: Node | null = null;
+  let endOff = 0;
+
+  let cur: Node | null;
+  while ((cur = walker.nextNode())) {
+    const len = cur.textContent?.length ?? 0;
+    if (!startNode && pos + len >= start) {
+      startNode = cur;
+      startOff = Math.max(0, start - pos);
+    }
+    if (!endNode && pos + len >= end) {
+      endNode = cur;
+      endOff = Math.max(0, end - pos);
+      break;
+    }
+    pos += len;
+  }
+
+  if (!startNode || !endNode) return null;
+  const range = document.createRange();
+  range.setStart(startNode, startOff);
+  range.setEnd(endNode, endOff);
+  const sel = window.getSelection();
+  if (sel) {
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+  return range;
+}
+
 function findMatchingAncestor(node: Node, root: HTMLElement, selector: string): HTMLElement | null {
   let cur: Node | null = node.nodeType === Node.ELEMENT_NODE ? node : node.parentNode;
   while (cur && cur !== root) {
@@ -86,8 +124,8 @@ function createWrapperForAction(
   switch (action.type) {
     case 'bold': {
       const el = document.createElement('strong');
-      el.className = 'font-semibold';
-      return { el, selector: 'strong, b' };
+      el.className = 'fmt-b font-bold';
+      return { el, selector: 'strong, b, .fmt-b' };
     }
     case 'italic': {
       const el = document.createElement('em');
@@ -105,9 +143,15 @@ function createWrapperForAction(
       return { el, selector: 's, del, strike, .fmt-s' };
     }
     case 'highlight': {
-      const el = document.createElement('mark');
-      el.className = 'fmt-hl';
-      return { el, selector: 'mark, .fmt-hl' };
+      const color = action.color ?? 'amber';
+      if (color === 'amber') {
+        const el = document.createElement('mark');
+        el.className = 'fmt-hl';
+        return { el, selector: 'mark, .fmt-hl, .fmt-hl-amber' };
+      }
+      const el = document.createElement('span');
+      el.className = `fmt-hl-${color}`;
+      return { el, selector: `.fmt-hl-${color}` };
     }
     case 'code': {
       const el = document.createElement('code');
@@ -135,10 +179,11 @@ function createWrapperForAction(
 
 /**
  * True WYSIWYG inline rich text editor (contentEditable) with:
- * - Zero visible Markdown markers (`==`, `**`, `<u>`, `<span ...>`) while editing
+ * - Zero visible Markdown markers while editing
+ * - Exact selection preservation across both wrap AND unwrap (never inserts junk placeholder text)
+ * - 4-color highlight parity with AI/import/rule
  * - IME-safe composition guards & 450ms debounced commits
- * - Persistent saved Selection range so touch-tablet toolbar taps never lose selection
- * - Instant serialization back to existing Markdown/span syntax
+ * - Tablet-proof focus stability during toolbar taps
  */
 export const RichEditable: React.FC<RichEditableProps> = ({
   id,
@@ -160,6 +205,7 @@ export const RichEditable: React.FC<RichEditableProps> = ({
   const elRef = useRef<HTMLDivElement | null>(null);
   const composingRef = useRef(false);
   const flushTimerRef = useRef<number | null>(null);
+  const savedOffsetsRef = useRef<{ start: number; end: number } | null>(null);
   const savedRangeRef = useRef<Range | null>(null);
   const lastSerializedRef = useRef<string>(value);
   const onCommitRef = useRef(onCommit);
@@ -174,15 +220,29 @@ export const RichEditable: React.FC<RichEditableProps> = ({
     const range = sel.getRangeAt(0);
     if (el.contains(range.commonAncestorContainer)) {
       savedRangeRef.current = range.cloneRange();
+      const s = getCleanOffset(el, range.startContainer, range.startOffset);
+      const e = getCleanOffset(el, range.endContainer, range.endOffset);
+      if (e >= s) {
+        savedOffsetsRef.current = { start: s, end: e };
+      }
     }
   };
 
   const restoreSelection = (): boolean => {
     const el = elRef.current;
-    const range = savedRangeRef.current;
-    if (!el || !range) return false;
+    if (!el || !el.isConnected) return false;
     try {
       el.focus({ preventScroll: true });
+      // Prefer exact clean-text offsets so unwrap/normalize never drops selection
+      if (savedOffsetsRef.current && savedOffsetsRef.current.end > savedOffsetsRef.current.start) {
+        const restored = restoreCleanCharRange(el, savedOffsetsRef.current.start, savedOffsetsRef.current.end);
+        if (restored) {
+          savedRangeRef.current = restored.cloneRange();
+          return true;
+        }
+      }
+      const range = savedRangeRef.current;
+      if (!range) return false;
       const sel = window.getSelection();
       if (!sel) return false;
       sel.removeAllRanges();
@@ -217,17 +277,180 @@ export const RichEditable: React.FC<RichEditableProps> = ({
     }, 450);
   };
 
+  const createHandle = (el: HTMLElement): RichEditorHandle => ({
+    id,
+    element: el,
+    getText: () => (elRef.current ? htmlToInlineMarkdown(elRef.current) : lastSerializedRef.current),
+    getCleanText: () => elRef.current?.textContent ?? '',
+    saveSelection,
+    restoreSelection,
+    applyFormat: (action) => {
+      const root = elRef.current;
+      if (!root || !root.isConnected) return null;
+
+      restoreSelection();
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0) return null;
+      const range = sel.getRangeAt(0);
+      if (!root.contains(range.commonAncestorContainer)) return null;
+
+      const cleanStart = getCleanOffset(root, range.startContainer, range.startOffset);
+      const cleanEnd = getCleanOffset(root, range.endContainer, range.endOffset);
+      const hasSelection = cleanEnd > cleanStart;
+
+      if (action.type === 'clearFormat') {
+        if (!hasSelection) {
+          root.textContent = root.textContent ?? '';
+        } else {
+          const frag = range.extractContents();
+          const textNode = document.createTextNode(frag.textContent ?? '');
+          range.insertNode(textNode);
+          root.normalize();
+          const restored = restoreCleanCharRange(root, cleanStart, cleanEnd);
+          if (restored) {
+            savedRangeRef.current = restored.cloneRange();
+            savedOffsetsRef.current = { start: cleanStart, end: cleanEnd };
+          }
+        }
+        const md = commitNow();
+        return { nextMarkdown: md };
+      }
+
+      if (action.type === 'insertTag') {
+        const tagText = '#标签';
+        const tagSpan = document.createElement('span');
+        tagSpan.className = 'fmt-tag';
+        tagSpan.textContent = tagText;
+        range.deleteContents();
+        range.insertNode(tagSpan);
+        root.normalize();
+        const restored = restoreCleanCharRange(root, cleanStart, cleanStart + tagText.length);
+        if (restored) {
+          savedRangeRef.current = restored.cloneRange();
+          savedOffsetsRef.current = { start: cleanStart, end: cleanStart + tagText.length };
+        }
+        const md = commitNow();
+        return { nextMarkdown: md };
+      }
+
+      if (
+        action.type !== 'bold' &&
+        action.type !== 'italic' &&
+        action.type !== 'underline' &&
+        action.type !== 'strike' &&
+        action.type !== 'highlight' &&
+        action.type !== 'code' &&
+        action.type !== 'wikilink' &&
+        action.type !== 'size' &&
+        action.type !== 'color'
+      ) {
+        return null;
+      }
+
+      // Remove color when clicking default dot while preserving selection
+      if (action.type === 'color' && action.color === 'default') {
+        const colorAncestor = findMatchingAncestor(range.commonAncestorContainer, root, '[class*="fmt-color-"]');
+        if (colorAncestor) {
+          unwrapElement(colorAncestor);
+          root.normalize();
+          if (hasSelection) {
+            const restored = restoreCleanCharRange(root, cleanStart, cleanEnd);
+            if (restored) {
+              savedRangeRef.current = restored.cloneRange();
+              savedOffsetsRef.current = { start: cleanStart, end: cleanEnd };
+            }
+          }
+          const md = commitNow();
+          return { nextMarkdown: md };
+        }
+        return null;
+      }
+
+      // NEVER insert junk placeholder text like "重点文字" when nothing is selected!
+      if (!hasSelection) {
+        return null;
+      }
+
+      const spec = createWrapperForAction(action);
+      if (!spec) return null;
+
+      // Toggle OFF if already wrapped in matching tag, AND restore exact [cleanStart, cleanEnd] selection!
+      const existingAncestor = findMatchingAncestor(range.commonAncestorContainer, root, spec.selector);
+      if (existingAncestor) {
+        unwrapElement(existingAncestor);
+        root.normalize();
+        const restored = restoreCleanCharRange(root, cleanStart, cleanEnd);
+        if (restored) {
+          savedRangeRef.current = restored.cloneRange();
+          savedOffsetsRef.current = { start: cleanStart, end: cleanEnd };
+        }
+        const md = commitNow();
+        return { nextMarkdown: md };
+      }
+
+      // If switching highlight color, unwrap any other highlight color first so marks stay clean
+      if (action.type === 'highlight') {
+        const otherHl = findMatchingAncestor(
+          range.commonAncestorContainer,
+          root,
+          'mark, .fmt-hl, .fmt-hl-amber, .fmt-hl-teal, .fmt-hl-crimson, .fmt-hl-slate'
+        );
+        if (otherHl) {
+          unwrapElement(otherHl);
+          root.normalize();
+          const refreshed = restoreCleanCharRange(root, cleanStart, cleanEnd);
+          if (refreshed) {
+            range.setStart(refreshed.startContainer, refreshed.startOffset);
+            range.setEnd(refreshed.endContainer, refreshed.endOffset);
+          }
+        }
+      }
+
+      const selectedCleanText = range.toString();
+      const contents = range.extractContents();
+      const wrapper = spec.el;
+      wrapper.appendChild(contents);
+      if (action.type === 'wikilink') {
+        wrapper.setAttribute('data-wiki', wrapper.textContent?.trim() ?? '');
+      }
+      range.insertNode(wrapper);
+      root.normalize();
+
+      // Keep the EXACT same characters selected so user can chain bold + highlight + underline!
+      const restored = restoreCleanCharRange(root, cleanStart, cleanEnd);
+      if (restored) {
+        savedRangeRef.current = restored.cloneRange();
+        savedOffsetsRef.current = { start: cleanStart, end: cleanEnd };
+      }
+
+      const md = commitNow();
+      return {
+        nextMarkdown: md,
+        selectedCleanText,
+        start: cleanStart,
+        end: cleanEnd,
+      };
+    },
+    addChild: () => actionsRef.current?.addChild?.(),
+    indent: () => actionsRef.current?.indent?.(),
+    outdent: () => actionsRef.current?.outdent?.(),
+    toggleNote: () => actionsRef.current?.toggleNote?.(),
+    toggleTodo: () => actionsRef.current?.toggleTodo?.(),
+    duplicateNode: () => actionsRef.current?.duplicateNode?.(),
+    deleteNode: () => actionsRef.current?.deleteNode?.(),
+    undo: () => actionsRef.current?.undo?.(),
+    redo: () => actionsRef.current?.redo?.(),
+  });
+
   // Hydrate initial & external value changes without clobbering active typing
   useEffect(() => {
     const el = elRef.current;
     if (!el) return;
     const isFocused = document.activeElement === el;
     if (value !== lastSerializedRef.current || el.innerHTML === '') {
-      if (!isFocused || !composingRef.current) {
-        if (!isFocused || el.innerHTML === '') {
-          el.innerHTML = inlineTokensToHtml(value);
-          lastSerializedRef.current = value;
-        }
+      if (!isFocused || el.innerHTML === '') {
+        el.innerHTML = inlineTokensToHtml(value);
+        lastSerializedRef.current = value;
       }
     }
   }, [value, id]);
@@ -237,148 +460,7 @@ export const RichEditable: React.FC<RichEditableProps> = ({
     const el = elRef.current;
     if (!el || !editable) return;
 
-    const handle: RichEditorHandle = {
-      id,
-      element: el,
-      getText: () => (elRef.current ? htmlToInlineMarkdown(elRef.current) : lastSerializedRef.current),
-      getCleanText: () => elRef.current?.textContent ?? '',
-      saveSelection,
-      restoreSelection,
-      applyFormat: (action) => {
-        const root = elRef.current;
-        if (!root) return null;
-
-        // Restore range saved before toolbar touch/blur
-        restoreSelection();
-        const sel = window.getSelection();
-        if (!sel || sel.rangeCount === 0) return null;
-        const range = sel.getRangeAt(0);
-        if (!root.contains(range.commonAncestorContainer)) return null;
-
-        if (action.type === 'clearFormat') {
-          if (range.collapsed) {
-            const plain = root.textContent ?? '';
-            root.textContent = plain;
-          } else {
-            const frag = range.extractContents();
-            const textNode = document.createTextNode(frag.textContent ?? '');
-            range.insertNode(textNode);
-            const nextRange = document.createRange();
-            nextRange.selectNodeContents(textNode);
-            sel.removeAllRanges();
-            sel.addRange(nextRange);
-          }
-          root.normalize();
-          saveSelection();
-          const md = commitNow();
-          return { nextMarkdown: md };
-        }
-
-        if (action.type === 'insertTag') {
-          const text = '#标签';
-          const tagSpan = document.createElement('span');
-          tagSpan.className = 'fmt-tag';
-          tagSpan.textContent = text;
-          range.deleteContents();
-          range.insertNode(tagSpan);
-          const nextRange = document.createRange();
-          nextRange.selectNodeContents(tagSpan);
-          sel.removeAllRanges();
-          sel.addRange(nextRange);
-          saveSelection();
-          const md = commitNow();
-          return { nextMarkdown: md };
-        }
-
-        if (
-          action.type !== 'bold' &&
-          action.type !== 'italic' &&
-          action.type !== 'underline' &&
-          action.type !== 'strike' &&
-          action.type !== 'highlight' &&
-          action.type !== 'code' &&
-          action.type !== 'wikilink' &&
-          action.type !== 'size' &&
-          action.type !== 'color'
-        ) {
-          return null;
-        }
-
-        // Remove color when clicking default dot
-        if (action.type === 'color' && action.color === 'default') {
-          const colorAncestor = findMatchingAncestor(range.commonAncestorContainer, root, '[class*="fmt-color-"]');
-          if (colorAncestor) {
-            unwrapElement(colorAncestor);
-            root.normalize();
-            saveSelection();
-            const md = commitNow();
-            return { nextMarkdown: md };
-          }
-          return null;
-        }
-
-        const spec = createWrapperForAction(action);
-        if (!spec) return null;
-
-        // Toggle off if selection is already inside the exact same formatting tag
-        const existingAncestor = findMatchingAncestor(range.commonAncestorContainer, root, spec.selector);
-        if (existingAncestor && (range.collapsed || existingAncestor.textContent === range.toString())) {
-          unwrapElement(existingAncestor);
-          root.normalize();
-          saveSelection();
-          const md = commitNow();
-          return { nextMarkdown: md };
-        }
-
-        // Compute clean-text offset BEFORE mutating DOM
-        let selectedCleanText: string | undefined;
-        let startOffset: number | undefined;
-        let endOffset: number | undefined;
-        if (!range.collapsed) {
-          selectedCleanText = range.toString();
-          startOffset = getCleanOffset(root, range.startContainer, range.startOffset);
-          endOffset = startOffset + selectedCleanText.length;
-        }
-
-        const wrapper = spec.el;
-        if (range.collapsed) {
-          wrapper.textContent = '重点文字';
-          range.insertNode(wrapper);
-        } else {
-          const contents = range.extractContents();
-          wrapper.appendChild(contents);
-          if (action.type === 'wikilink') {
-            wrapper.setAttribute('data-wiki', wrapper.textContent?.trim() ?? '');
-          }
-          range.insertNode(wrapper);
-        }
-
-        const nextRange = document.createRange();
-        nextRange.selectNodeContents(wrapper);
-        sel.removeAllRanges();
-        sel.addRange(nextRange);
-        savedRangeRef.current = nextRange.cloneRange();
-
-        root.normalize();
-        const md = commitNow();
-        return {
-          nextMarkdown: md,
-          selectedCleanText,
-          start: startOffset,
-          end: endOffset,
-        };
-      },
-      addChild: () => actionsRef.current?.addChild?.(),
-      indent: () => actionsRef.current?.indent?.(),
-      outdent: () => actionsRef.current?.outdent?.(),
-      toggleNote: () => actionsRef.current?.toggleNote?.(),
-      toggleTodo: () => actionsRef.current?.toggleTodo?.(),
-      duplicateNode: () => actionsRef.current?.duplicateNode?.(),
-      deleteNode: () => actionsRef.current?.deleteNode?.(),
-      undo: () => actionsRef.current?.undo?.(),
-      redo: () => actionsRef.current?.redo?.(),
-    };
-
+    const handle = createHandle(el);
     const onSelChange = () => {
       if (document.activeElement === el) saveSelection();
     };
@@ -405,139 +487,6 @@ export const RichEditable: React.FC<RichEditableProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, editable, autoFocus]);
 
-  const buildQuickHandle = (): RichEditorHandle | null => {
-    const el = elRef.current;
-    if (!el) return null;
-    // Reuse focus registration via synthetic call
-    return {
-      id,
-      element: el,
-      getText: () => htmlToInlineMarkdown(el),
-      getCleanText: () => el.textContent ?? '',
-      saveSelection,
-      restoreSelection,
-      applyFormat: (action) => {
-        restoreSelection();
-        const sel = window.getSelection();
-        if (!sel || sel.rangeCount === 0) return null;
-        const range = sel.getRangeAt(0);
-        if (!el.contains(range.commonAncestorContainer)) return null;
-
-        if (action.type === 'clearFormat') {
-          if (range.collapsed) {
-            el.textContent = el.textContent ?? '';
-          } else {
-            const frag = range.extractContents();
-            const textNode = document.createTextNode(frag.textContent ?? '');
-            range.insertNode(textNode);
-            const nextRange = document.createRange();
-            nextRange.selectNodeContents(textNode);
-            sel.removeAllRanges();
-            sel.addRange(nextRange);
-          }
-          el.normalize();
-          saveSelection();
-          return { nextMarkdown: commitNow() };
-        }
-
-        if (action.type === 'insertTag') {
-          const tagSpan = document.createElement('span');
-          tagSpan.className = 'fmt-tag';
-          tagSpan.textContent = '#标签';
-          range.deleteContents();
-          range.insertNode(tagSpan);
-          const nextRange = document.createRange();
-          nextRange.selectNodeContents(tagSpan);
-          sel.removeAllRanges();
-          sel.addRange(nextRange);
-          saveSelection();
-          return { nextMarkdown: commitNow() };
-        }
-
-        if (
-          action.type !== 'bold' &&
-          action.type !== 'italic' &&
-          action.type !== 'underline' &&
-          action.type !== 'strike' &&
-          action.type !== 'highlight' &&
-          action.type !== 'code' &&
-          action.type !== 'wikilink' &&
-          action.type !== 'size' &&
-          action.type !== 'color'
-        ) {
-          return null;
-        }
-
-        if (action.type === 'color' && action.color === 'default') {
-          const colorAncestor = findMatchingAncestor(range.commonAncestorContainer, el, '[class*="fmt-color-"]');
-          if (colorAncestor) {
-            unwrapElement(colorAncestor);
-            el.normalize();
-            saveSelection();
-            return { nextMarkdown: commitNow() };
-          }
-          return null;
-        }
-
-        const spec = createWrapperForAction(action);
-        if (!spec) return null;
-
-        const existingAncestor = findMatchingAncestor(range.commonAncestorContainer, el, spec.selector);
-        if (existingAncestor && (range.collapsed || existingAncestor.textContent === range.toString())) {
-          unwrapElement(existingAncestor);
-          el.normalize();
-          saveSelection();
-          return { nextMarkdown: commitNow() };
-        }
-
-        let selectedCleanText: string | undefined;
-        let startOffset: number | undefined;
-        let endOffset: number | undefined;
-        if (!range.collapsed) {
-          selectedCleanText = range.toString();
-          startOffset = getCleanOffset(el, range.startContainer, range.startOffset);
-          endOffset = startOffset + selectedCleanText.length;
-        }
-
-        const wrapper = spec.el;
-        if (range.collapsed) {
-          wrapper.textContent = '重点文字';
-          range.insertNode(wrapper);
-        } else {
-          const contents = range.extractContents();
-          wrapper.appendChild(contents);
-          if (action.type === 'wikilink') {
-            wrapper.setAttribute('data-wiki', wrapper.textContent?.trim() ?? '');
-          }
-          range.insertNode(wrapper);
-        }
-
-        const nextRange = document.createRange();
-        nextRange.selectNodeContents(wrapper);
-        sel.removeAllRanges();
-        sel.addRange(nextRange);
-        savedRangeRef.current = nextRange.cloneRange();
-
-        el.normalize();
-        return {
-          nextMarkdown: commitNow(),
-          selectedCleanText,
-          start: startOffset,
-          end: endOffset,
-        };
-      },
-      addChild: () => actionsRef.current?.addChild?.(),
-      indent: () => actionsRef.current?.indent?.(),
-      outdent: () => actionsRef.current?.outdent?.(),
-      toggleNote: () => actionsRef.current?.toggleNote?.(),
-      toggleTodo: () => actionsRef.current?.toggleTodo?.(),
-      duplicateNode: () => actionsRef.current?.duplicateNode?.(),
-      deleteNode: () => actionsRef.current?.deleteNode?.(),
-      undo: () => actionsRef.current?.undo?.(),
-      redo: () => actionsRef.current?.redo?.(),
-    };
-  };
-
   return (
     <div
       ref={elRef}
@@ -547,9 +496,8 @@ export const RichEditable: React.FC<RichEditableProps> = ({
       role={editable ? 'textbox' : undefined}
       aria-multiline={editable ? 'true' : undefined}
       onFocus={() => {
-        if (!editable) return;
-        const h = buildQuickHandle();
-        if (h) onRegisterEditor?.(h);
+        if (!editable || !elRef.current) return;
+        onRegisterEditor?.(createHandle(elRef.current));
       }}
       onCompositionStart={() => {
         composingRef.current = true;
@@ -568,9 +516,13 @@ export const RichEditable: React.FC<RichEditableProps> = ({
       onKeyUp={() => saveSelection()}
       onMouseUp={() => {
         saveSelection();
+        if (elRef.current && editable) onRegisterEditor?.(createHandle(elRef.current));
         onMouseUp?.();
       }}
-      onTouchEnd={() => saveSelection()}
+      onTouchEnd={() => {
+        saveSelection();
+        if (elRef.current && editable) onRegisterEditor?.(createHandle(elRef.current));
+      }}
       onClick={onClick}
       onPaste={(e) => {
         e.preventDefault();
@@ -598,8 +550,10 @@ export const RichEditable: React.FC<RichEditableProps> = ({
         }
         if (onBlurValue) {
           window.setTimeout(() => {
+            // Do NOT unmount the editor when blur was caused by tapping the formatting toolbar!
+            if (isToolbarTapRecent(550)) return;
             onBlurValue(md);
-          }, 140);
+          }, 180);
         }
       }}
       className={`rich-editable w-full bg-transparent border-0 outline-none p-0 ${className}`}

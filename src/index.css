@@ -42,6 +42,14 @@
   --fmt-teal: #1e5e55;
   --fmt-crimson: #9e3b33;
   --fmt-amber: #8a5a10;
+  --hl-swatch-amber-bg: rgba(217, 155, 42, 0.24);
+  --hl-swatch-amber-line: rgba(186, 126, 20, 0.68);
+  --hl-swatch-teal-bg: rgba(30, 94, 85, 0.16);
+  --hl-swatch-teal-line: rgba(30, 94, 85, 0.62);
+  --hl-swatch-crimson-bg: rgba(180, 56, 48, 0.16);
+  --hl-swatch-crimson-line: rgba(158, 59, 51, 0.62);
+  --hl-swatch-slate-bg: rgba(100, 108, 114, 0.16);
+  --hl-swatch-slate-line: rgba(100, 108, 114, 0.62);
   --fmt-link: #6c4fa0;
   --fmt-link-bg: rgba(108, 79, 160, 0.09);
   --select-flash-bg: rgba(29, 29, 31, 0.11);
@@ -101,6 +109,14 @@
   --cloze-border: rgba(48, 209, 88, 0.45);
   --fmt-link: #b89ef0;
   --fmt-link-bg: rgba(184, 158, 240, 0.14);
+  --hl-swatch-amber-bg: rgba(255, 195, 65, 0.24);
+  --hl-swatch-amber-line: rgba(255, 195, 65, 0.68);
+  --hl-swatch-teal-bg: rgba(48, 209, 88, 0.18);
+  --hl-swatch-teal-line: rgba(48, 209, 88, 0.62);
+  --hl-swatch-crimson-bg: rgba(255, 92, 82, 0.20);
+  --hl-swatch-crimson-line: rgba(255, 92, 82, 0.62);
+  --hl-swatch-slate-bg: rgba(174, 174, 178, 0.18);
+  --hl-swatch-slate-line: rgba(174, 174, 178, 0.58);
   --danger: #ff453a;
   --danger-soft: rgba(255, 69, 58, 0.16);
   --card-shadow: none;
@@ -617,9 +633,42 @@ button:not(:disabled):not(.no-press-scale):active {
 .fmt-color-teal    { color: var(--fmt-teal); }
 .fmt-color-crimson { color: var(--fmt-crimson); }
 .fmt-color-amber   { color: var(--fmt-amber); }
-.fmt-hl {
-  background: var(--highlight-bg);
-  border-bottom: 1.5px solid var(--highlight-line);
+.fmt-b,
+.rich-editable strong,
+.rich-editable b {
+  font-weight: 700;
+}
+.fmt-hl,
+.fmt-hl-amber {
+  background: var(--hl-swatch-amber-bg);
+  border-bottom: 1.5px solid var(--hl-swatch-amber-line);
+  border-radius: 2px;
+  color: inherit;
+  padding: 0 1px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.fmt-hl-teal {
+  background: var(--hl-swatch-teal-bg);
+  border-bottom: 1.5px solid var(--hl-swatch-teal-line);
+  border-radius: 2px;
+  color: inherit;
+  padding: 0 1px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.fmt-hl-crimson {
+  background: var(--hl-swatch-crimson-bg);
+  border-bottom: 1.5px solid var(--hl-swatch-crimson-line);
+  border-radius: 2px;
+  color: inherit;
+  padding: 0 1px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.fmt-hl-slate {
+  background: var(--hl-swatch-slate-bg);
+  border-bottom: 1.5px dotted var(--hl-swatch-slate-line);
   border-radius: 2px;
   color: inherit;
   padding: 0 1px;
