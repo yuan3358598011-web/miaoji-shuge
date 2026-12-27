@@ -82,6 +82,19 @@ export function buildSentenceIndexedChapter(chapter: Chapter): {
         entries.push({ sid, blockId: blk.id, text: trimmed, blockStart: 0, blockEnd: trimmed.length });
         lines.push(`[${sid}] ${trimmed}`);
       });
+    } else if (blk.type === 'outline') {
+      const walk = (nodes: typeof blk.items, depth: number) => {
+        for (const n of nodes) {
+          const trimmed = n.text.trim();
+          if (trimmed) {
+            const sid = `S${String(idx++).padStart(2, '0')}`;
+            entries.push({ sid, blockId: n.id, text: trimmed, blockStart: 0, blockEnd: trimmed.length });
+            lines.push(`${'  '.repeat(depth)}[${sid}] ${trimmed}`);
+          }
+          if (n.children.length > 0) walk(n.children, depth + 1);
+        }
+      };
+      walk(blk.items, 0);
     } else if (blk.type === 'table') {
       lines.push(`表格：${blk.headers.join(' | ')}`);
       blk.rows.forEach((r) => lines.push(r.join(' | ')));

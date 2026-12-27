@@ -51,6 +51,18 @@ export function runOfflineRuleHighlight(
       blk.items.slice(0, 8).forEach((item) => noteLines.push(`- ${item}`));
       continue;
     }
+    if (blk.type === 'outline') {
+      const walkOutline = (nodes: typeof blk.items, depth: number) => {
+        for (const n of nodes) {
+          const indent = '  '.repeat(depth);
+          if (n.text) noteLines.push(`${indent}- ${n.text}`);
+          if (n.note) noteLines.push(`${indent}  注：${n.note}`);
+          if (n.children.length > 0) walkOutline(n.children, depth + 1);
+        }
+      };
+      walkOutline(blk.items, 0);
+      continue;
+    }
     if (blk.type === 'table') {
       noteLines.push(`- 表格要点：${blk.headers.join(' / ')}（共 ${blk.rows.length} 行）`);
       continue;

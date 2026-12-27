@@ -23,6 +23,7 @@ import type {
   RichBlock,
   SkillPackage,
 } from '../../core/domain/types';
+import { OutlineTreeBlock } from './OutlineTreeBlock';
 import { readBinaryBlob } from '../../core/storage/db';
 import { AntiIdleStudyTimer } from '../../core/analytics/studyTelemetry';
 import {
@@ -452,6 +453,16 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             <li key={`${blk.id}-${idx}`}>{item}</li>
           ))}
         </Tag>
+      );
+    }
+    if (blk.type === 'outline') {
+      return (
+        <OutlineTreeBlock
+          key={blk.id}
+          items={blk.items}
+          renderText={renderHighlightedText}
+          onMouseUpText={handleParagraphMouseUp}
+        />
       );
     }
     if (blk.type === 'table') {

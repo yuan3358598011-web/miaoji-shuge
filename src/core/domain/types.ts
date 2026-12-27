@@ -3,10 +3,18 @@ export type SourceOrigin = 'local' | 'mubu' | 'obsidian';
 export type HighlightDensity = 'low' | 'medium' | 'high';
 export type ThemeId = 'weread-ivory' | 'maps-mist' | 'apple-obsidian' | 'lychee-porcelain';
 
+export interface OutlineNode {
+  id: string;
+  text: string;
+  note?: string;
+  children: OutlineNode[];
+}
+
 export type RichBlock =
   | { id: string; type: 'heading'; level: 1 | 2 | 3 | 4; text: string }
   | { id: string; type: 'paragraph'; text: string }
   | { id: string; type: 'list'; ordered: boolean; items: string[] }
+  | { id: string; type: 'outline'; items: OutlineNode[] }
   | { id: string; type: 'table'; headers: string[]; rows: string[][] }
   | { id: string; type: 'image'; blobId: string; alt?: string; maskedDefault?: boolean }
   | { id: string; type: 'math'; latex: string; display: boolean };

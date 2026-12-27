@@ -1,8 +1,107 @@
-import type { Chapter, Highlight, RichBlock, SourceOrigin } from '../domain/types';
+import type { Chapter, Highlight, OutlineNode, RichBlock, SourceOrigin } from '../domain/types';
 import { bridgeFetch } from '../platform/nativeBridge';
 
 function uid(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function safeDecodeURIComponent(raw: string): string {
+  if (!raw) return '';
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function isMubuHighlightElement(el: Element): boolean {
+  const tag = el.tagName.toLowerCase();
+  if (tag === 'mark' || tag === 'b' || tag === 'strong') return true;
+  const style = (el.getAttribute('style') ?? '').toLowerCase();
+  const cls = (el.getAttribute('class') ?? '').toLowerCase();
+  if (/background(-color)?\s*:/i.test(style) && !/transparent|none|#fff|rgb\(255,\s*255,\s*255\)/i.test(style)) {
+    return true;
+  }
+  if (/color\s*:/i.test(style) && !/color\s*:\s*(#000|#111|#222|#333|black|inherit|rgb\(0,\s*0,\s*0\))/i.test(style)) {
+    return true;
+  }
+  if (/(highlight-|text-color-|bold|color-|bold-hl)/i.test(cls)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Walk a decoded Mubu HTML fragment to produce plain text + exact highlight spans.
+ */
+function parseMubuRichFragment(
+  encodedHtml: string,
+  fallbackText: string
+): { text: string; spans: Array<{ text: string; startOffset: number; endOffset: number }> } {
+  const decoded = safeDecodeURIComponent(encodedHtml).trim();
+  if (!decoded) {
+    return { text: fallbackText.trim(), spans: [] };
+  }
+
+  const doc = new DOMParser().parseFromString(`<div>${decoded}</div>`, 'text/html');
+  const root = doc.body.firstElementChild ?? doc.body;
+  let fullText = '';
+  const spans: Array<{ text: string; startOffset: number; endOffset: number }> = [];
+
+  const walk = (node: Node, insideHighlight: boolean): void => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const val = node.nodeValue ?? '';
+      if (!val) return;
+      const start = fullText.length;
+      fullText += val;
+      if (insideHighlight) {
+        const trimmed = val.trim();
+        if (trimmed.length >= 2) {
+          const lead = val.indexOf(trimmed);
+          spans.push({
+            text: trimmed,
+            startOffset: start + lead,
+            endOffset: start + lead + trimmed.length,
+          });
+        }
+      }
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const el = node as Element;
+    const nextHl = insideHighlight || isMubuHighlightElement(el);
+    for (const child of Array.from(el.childNodes)) {
+      walk(child, nextHl);
+    }
+  };
+
+  walk(root, false);
+
+  // Merge adjacent highlight spans produced by nested tags inside one highlighted phrase
+  const merged: Array<{ text: string; startOffset: number; endOffset: number }> = [];
+  for (const sp of spans) {
+    const prev = merged[merged.length - 1];
+    if (prev && sp.startOffset <= prev.endOffset) {
+      prev.endOffset = Math.max(prev.endOffset, sp.endOffset);
+      prev.text = fullText.slice(prev.startOffset, prev.endOffset).trim();
+    } else {
+      merged.push({ ...sp });
+    }
+  }
+
+  const finalText = fullText || fallbackText.trim();
+  return { text: finalText, spans: merged };
+}
+
+function decodeMubuNote(node: Element): string {
+  const mubuNoteEncoded = node.getAttribute('_mubu_note') ?? '';
+  if (mubuNoteEncoded.trim()) {
+    const decoded = safeDecodeURIComponent(mubuNoteEncoded);
+    const doc = new DOMParser().parseFromString(`<div>${decoded}</div>`, 'text/html');
+    const plain = (doc.body.textContent ?? '').replace(/\s+/g, ' ').trim();
+    if (plain) return plain;
+  }
+  return (node.getAttribute('_note') ?? '').trim();
 }
 
 export interface ParsedDocumentBundle {
@@ -16,7 +115,8 @@ export interface ParsedDocumentBundle {
 }
 
 /**
- * Parse Mubu (幕布) OPML export preserving nested outline hierarchy as chapters & bullets.
+ * Parse Mubu (幕布) OPML export preserving full nested outline hierarchy,
+ * decoded `_mubu_text` rich highlights (yellow/red/purple/bold/inline styles), and `_mubu_note`.
  */
 export function parseMubuOpml(xmlText: string, fileName: string): ParsedDocumentBundle {
   const doc = new DOMParser().parseFromString(xmlText, 'text/xml');
@@ -24,18 +124,7 @@ export function parseMubuOpml(xmlText: string, fileName: string): ParsedDocument
   const docTitle = titleNode?.textContent?.trim() || fileName.replace(/\.(opml|xml)$/i, '');
   const bodyOutlines = Array.from(doc.querySelectorAll('body > outline'));
   const chapters: Array<Omit<Chapter, 'bookId'>> = [];
-
-  const collectLines = (node: Element, depth: number, out: string[]): void => {
-    const text = (node.getAttribute('text') ?? '').trim();
-    const note = (node.getAttribute('_note') ?? '').trim();
-    if (text) out.push(`${'  '.repeat(depth)}${text}`);
-    if (note) out.push(`${'  '.repeat(depth + 1)}注：${note}`);
-    for (const child of Array.from(node.children)) {
-      if (child.tagName.toLowerCase() === 'outline') {
-        collectLines(child, depth + 1, out);
-      }
-    }
-  };
+  const highlights: Array<Omit<Highlight, 'bookId'>> = [];
 
   if (bodyOutlines.length === 0) {
     return {
@@ -57,34 +146,91 @@ export function parseMubuOpml(xmlText: string, fileName: string): ParsedDocument
     };
   }
 
-  bodyOutlines.forEach((top, idx) => {
-    const heading = (top.getAttribute('text') ?? `第 ${idx + 1} 节`).trim();
-    const lines: string[] = [];
-    for (const child of Array.from(top.children)) {
+  const buildNode = (el: Element, chapterId: string, mdLines: string[], depth: number): OutlineNode => {
+    const nodeId = uid('on');
+    const rawText = (el.getAttribute('text') ?? '').trim();
+    const rawMubuText = el.getAttribute('_mubu_text') ?? '';
+    const { text, spans } = parseMubuRichFragment(rawMubuText, rawText);
+    const note = decodeMubuNote(el);
+
+    for (const sp of spans) {
+      highlights.push({
+        id: uid('hl'),
+        chapterId,
+        blockId: nodeId,
+        text: sp.text,
+        startOffset: sp.startOffset,
+        endOffset: sp.endOffset,
+        source: 'import',
+        createdAt: Date.now(),
+      });
+    }
+
+    const indent = '  '.repeat(depth);
+    if (text) mdLines.push(`${indent}- ${text}`);
+    if (note) mdLines.push(`${indent}  注：${note}`);
+
+    const children: OutlineNode[] = [];
+    for (const child of Array.from(el.children)) {
       if (child.tagName.toLowerCase() === 'outline') {
-        collectLines(child, 0, lines);
+        children.push(buildNode(child, chapterId, mdLines, depth + 1));
       }
     }
-    const note = (top.getAttribute('_note') ?? '').trim();
-    const blocks: RichBlock[] = [{ id: uid('blk'), type: 'heading', level: 2, text: heading }];
-    if (note) blocks.push({ id: uid('blk'), type: 'paragraph', text: note });
-    if (lines.length > 0) {
-      blocks.push({ id: uid('blk'), type: 'list', ordered: false, items: lines });
+
+    return {
+      id: nodeId,
+      text: text || rawText,
+      ...(note ? { note } : {}),
+      children,
+    };
+  };
+
+  bodyOutlines.forEach((top, idx) => {
+    const chapterId = uid('ch');
+    const rawHeading = (top.getAttribute('text') ?? `第 ${idx + 1} 节`).trim();
+    const { text: heading, spans: headingSpans } = parseMubuRichFragment(
+      top.getAttribute('_mubu_text') ?? '',
+      rawHeading
+    );
+    const headingBlockId = uid('blk');
+    for (const sp of headingSpans) {
+      highlights.push({
+        id: uid('hl'),
+        chapterId,
+        blockId: headingBlockId,
+        text: sp.text,
+        startOffset: sp.startOffset,
+        endOffset: sp.endOffset,
+        source: 'import',
+        createdAt: Date.now(),
+      });
     }
-    const structuredNoteMd = [
-      `## ${heading}`,
-      ...(note ? [note] : []),
-      ...lines.map((l) => `- ${l.trim()}`),
-    ].join('\n');
+
+    const note = decodeMubuNote(top);
+    const mdLines: string[] = [`## ${heading}`];
+    if (note) mdLines.push(note);
+
+    const children: OutlineNode[] = [];
+    for (const child of Array.from(top.children)) {
+      if (child.tagName.toLowerCase() === 'outline') {
+        children.push(buildNode(child, chapterId, mdLines, 0));
+      }
+    }
+
+    const blocks: RichBlock[] = [{ id: headingBlockId, type: 'heading', level: 2, text: heading }];
+    if (note) blocks.push({ id: uid('blk'), type: 'paragraph', text: note });
+    if (children.length > 0) {
+      blocks.push({ id: uid('blk'), type: 'outline', items: children });
+    }
 
     chapters.push({
-      id: uid('ch'),
+      id: chapterId,
       title: heading,
       order: idx,
       sourceFileName: fileName,
       sourceFormat: 'opml',
       blocks,
-      structuredNoteMd,
+      structuredNoteMd: mdLines.join('\n'),
       createdAt: Date.now(),
     });
   });
@@ -94,7 +240,7 @@ export function parseMubuOpml(xmlText: string, fileName: string): ParsedDocument
     origin: 'mubu',
     tags: ['幕布', '大纲'],
     chapters,
-    highlights: [],
+    highlights,
     embeddedBlobs: [],
   };
 }

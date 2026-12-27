@@ -74,6 +74,46 @@ $$
     expect(opmlBundle.chapters[0].structuredNoteMd).toContain('成文法');
   });
 
+  it('decodes Mubu OPML _mubu_text highlights, _mubu_note, and preserves recursive outline hierarchy', () => {
+    const rich1 = encodeURIComponent('<span>社会工作是科学的</span><span class="highlight-yellow">社会服务</span>');
+    const rich2 = encodeURIComponent('<span>以</span><span class="text-color-red">助人为目的</span><span>的活动</span>');
+    const rich3 = encodeURIComponent('<span>核心概念</span><span class="text-color-purple">双重阐释</span>');
+    const noteEnc = encodeURIComponent('<span>重要考点说明</span>');
+    const opml = `<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+  <head><title>个案工作</title></head>
+  <body>
+    <outline text="第一章 概论">
+      <outline text="基本定义" _mubu_text="${rich1}" _mubu_note="${noteEnc}">
+        <outline text="本质特征" _mubu_text="${rich2}">
+          <outline text="深入理解" _mubu_text="${rich3}" />
+        </outline>
+      </outline>
+    </outline>
+  </body>
+</opml>`;
+    const bundle = parseMubuOpml(opml, 'casework.opml');
+    expect(bundle.title).toBe('个案工作');
+    expect(bundle.highlights.map((h) => h.text)).toEqual([
+      '社会服务',
+      '助人为目的',
+      '双重阐释',
+    ]);
+    const outlineBlk = bundle.chapters[0].blocks.find((b) => b.type === 'outline');
+    expect(outlineBlk).toBeDefined();
+    if (outlineBlk && outlineBlk.type === 'outline') {
+      expect(outlineBlk.items[0].note).toBe('重要考点说明');
+      expect(outlineBlk.items[0].children[0].children[0].text).toContain('双重阐释');
+      // Verify exact highlight offsets match node text
+      const topHl = bundle.highlights[0];
+      expect(outlineBlk.items[0].text.slice(topHl.startOffset, topHl.endOffset)).toBe('社会服务');
+      expect(topHl.blockId).toBe(outlineBlk.items[0].id);
+    }
+    // Indentation preserved in structuredNoteMd (not stripped by trim)
+    expect(bundle.chapters[0].structuredNoteMd).toContain('\n  - 以助人为目的的活动');
+    expect(bundle.chapters[0].structuredNoteMd).toContain('\n    - 核心概念双重阐释');
+  });
+
   it('parses offline PPTX and EPUB zip fixtures', async () => {
     const pptZip = new JSZip();
     pptZip.file(

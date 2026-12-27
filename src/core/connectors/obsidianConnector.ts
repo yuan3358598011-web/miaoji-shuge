@@ -285,6 +285,26 @@ export function exportBookToObsidianMarkdown(
       } else if (blk.type === 'list') {
         blk.items.forEach((it) => lines.push(`${blk.ordered ? '1.' : '-'} ${it}`));
         lines.push('');
+      } else if (blk.type === 'outline') {
+        const writeOutline = (nodes: typeof blk.items, depth: number) => {
+          for (const n of nodes) {
+            let text = n.text;
+            const nodeHls = chHighlights
+              .filter((h) => h.blockId === n.id)
+              .sort((a, b) => b.startOffset - a.startOffset);
+            for (const h of nodeHls) {
+              if (h.startOffset >= 0 && h.endOffset <= text.length) {
+                text = `${text.slice(0, h.startOffset)}==${text.slice(h.startOffset, h.endOffset)}==${text.slice(h.endOffset)}`;
+              }
+            }
+            const indent = '  '.repeat(depth);
+            lines.push(`${indent}- ${text}`);
+            if (n.note) lines.push(`${indent}  注：${n.note}`);
+            if (n.children.length > 0) writeOutline(n.children, depth + 1);
+          }
+        };
+        writeOutline(blk.items, 0);
+        lines.push('');
       } else if (blk.type === 'table') {
         lines.push(`| ${blk.headers.join(' | ')} |`);
         lines.push(`| ${blk.headers.map(() => '---').join(' | ')} |`);
