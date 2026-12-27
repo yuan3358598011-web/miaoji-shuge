@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import katex from 'katex';
 import {
   CaretLeft,
+  CaretUp,
+  CaretDown,
   List,
   SlidersHorizontal,
   Eye,
@@ -12,6 +14,10 @@ import {
   Cards,
   Check,
   WarningCircle,
+  PencilSimple,
+  TreeStructure,
+  Plus,
+  Trash,
 } from '@phosphor-icons/react';
 import type {
   AiProviderConfig,
@@ -20,11 +26,18 @@ import type {
   Chapter,
   Highlight,
   HighlightDensity,
+  OutlineNode,
   RichBlock,
   SkillPackage,
 } from '../../core/domain/types';
 import { OutlineTreeBlock } from './OutlineTreeBlock';
-import { parseStructuredNoteToSegments } from '../../core/connectors/outlineTree';
+import { MindMapView } from './MindMapView';
+import {
+  createOutlineNodeId,
+  extractEditableOutlineFromMarkdown,
+  parseStructuredNoteToSegments,
+  serializeOutlineToMarkdown,
+} from '../../core/connectors/outlineTree';
 import { readBinaryBlob } from '../../core/storage/db';
 import { AntiIdleStudyTimer } from '../../core/analytics/studyTelemetry';
 import {
@@ -44,10 +57,12 @@ interface ReaderViewProps {
   activeProvider?: AiProviderConfig;
   initialChapterId?: string;
   initialReciteMode?: boolean;
+  initialEditMode?: boolean;
   onBack: () => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onAddManualHighlight: (chapterId: string, blockId: string, text: string, startOffset: number, endOffset: number) => void;
   onRemoveHighlight: (highlightId: string) => void;
+  onClearHighlightsBySource?: (chapterId: string, source: Highlight['source']) => Promise<void> | void;
   onCreateFlashcardFromText: (chapterId: string, front: string, back: string) => void;
   onRunRuleHighlight: (chapter: Chapter, density: HighlightDensity) => Promise<void>;
   onRunAiOrganize: (
@@ -56,6 +71,10 @@ interface ReaderViewProps {
     onProgress: (states: ChapterRunProgress[]) => void
   ) => Promise<{ haltedByFuse: boolean; totalTokensUsed: number; totalCachedTokens: number }>;
   onOpenAiSetup?: () => void;
+  onUpdateChapter?: (chapter: Chapter) => Promise<void> | void;
+  onCreateChapter?: (bookId: string, title?: string) => Promise<string>;
+  onDeleteChapter?: (chapterId: string) => Promise<void> | void;
+  onMoveChapter?: (chapterId: string, dir: 'up' | 'down') => Promise<void> | void;
   onRecordStudySeconds: (bookId: string, mode: 'recite', seconds: number) => void;
 }
 
@@ -139,14 +158,20 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   activeProvider,
   initialChapterId,
   initialReciteMode = false,
+  initialEditMode = false,
   onBack,
   onUpdateSettings,
   onAddManualHighlight,
   onRemoveHighlight,
+  onClearHighlightsBySource,
   onCreateFlashcardFromText,
   onRunRuleHighlight,
   onRunAiOrganize,
   onOpenAiSetup,
+  onUpdateChapter,
+  onCreateChapter,
+  onDeleteChapter,
+  onMoveChapter,
   onRecordStudySeconds,
 }) => {
   const sortedChapters = useMemo(() => [...chapters].sort((a, b) => a.order - b.order), [chapters]);
@@ -154,6 +179,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const activeChapter = sortedChapters.find((c) => c.id === chapterId) ?? sortedChapters[0];
 
   const [viewMode, setViewMode] = useState<'source' | 'note' | 'split'>('source');
+  const [noteViewStyle, setNoteViewStyle] = useState<'outline' | 'mindmap'>('outline');
+  const [editMode, setEditMode] = useState(initialEditMode);
   const [paneDir, setPaneDir] = useState<'right' | 'left'>('right');
   const [isClosing, setIsClosing] = useState(false);
   const [reciteMode, setReciteMode] = useState(initialReciteMode);
@@ -161,6 +188,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const [maskedCells, setMaskedCells] = useState<Set<string>>(new Set());
   const [chromeVisible, setChromeVisible] = useState(true);
   const [tocOpen, setTocOpen] = useState(false);
+  const [editingChapterId, setEditingChapterId] = useState<string | null>(null);
+  const [editingChapterTitle, setEditingChapterTitle] = useState('');
   const [typoOpen, setTypoOpen] = useState(false);
   const [aiSheetOpen, setAiSheetOpen] = useState(false);
   const [pdfOpen, setPdfOpen] = useState(false);
@@ -176,6 +205,70 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const [aiBusy, setAiBusy] = useState(false);
   const [aiStates, setAiStates] = useState<ChapterRunProgress[]>([]);
   const [aiNotice, setAiNotice] = useState('');
+
+  // Local debounced draft for instant 60fps editing
+  const [draftNoteMd, setDraftNoteMd] = useState<string>(activeChapter?.structuredNoteMd ?? '');
+  const [draftBlocks, setDraftBlocks] = useState<RichBlock[]>(activeChapter?.blocks ?? []);
+  const saveTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setDraftNoteMd(activeChapter?.structuredNoteMd ?? '');
+    setDraftBlocks(activeChapter?.blocks ?? []);
+  }, [activeChapter?.id, activeChapter?.structuredNoteMd, activeChapter?.blocks]);
+
+  const scheduleChapterSave = (patch: Partial<Chapter>) => {
+    if (!activeChapter || !onUpdateChapter) return;
+    const merged: Chapter = {
+      ...activeChapter,
+      blocks: patch.blocks ?? draftBlocks,
+      structuredNoteMd: patch.structuredNoteMd ?? draftNoteMd,
+      ...patch,
+    };
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => {
+      void onUpdateChapter(merged);
+    }, 320);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    };
+  }, []);
+
+  const editableOutlineNodes = useMemo(
+    () => extractEditableOutlineFromMarkdown(draftNoteMd, activeChapter?.id ?? ''),
+    [draftNoteMd, activeChapter?.id]
+  );
+
+  const handleUpdateOutlineNotes = (nextNodes: OutlineNode[]) => {
+    if (!activeChapter) return;
+    const nextMd = serializeOutlineToMarkdown(nextNodes, activeChapter.title);
+    setDraftNoteMd(nextMd);
+    scheduleChapterSave({ structuredNoteMd: nextMd });
+  };
+
+  const handleUpdateBlock = (blockId: string, updater: (b: RichBlock) => RichBlock) => {
+    const nextBlocks = draftBlocks.map((b) => (b.id === blockId ? updater(b) : b));
+    setDraftBlocks(nextBlocks);
+    scheduleChapterSave({ blocks: nextBlocks });
+  };
+
+  const handleDeleteBlock = (blockId: string) => {
+    const nextBlocks = draftBlocks.filter((b) => b.id !== blockId);
+    setDraftBlocks(nextBlocks);
+    scheduleChapterSave({ blocks: nextBlocks });
+  };
+
+  const handleAddBlock = (type: 'paragraph' | 'outline') => {
+    const newBlock: RichBlock =
+      type === 'outline'
+        ? { id: `blk-${Date.now()}`, type: 'outline', items: [{ id: createOutlineNodeId(), text: '', children: [] }] }
+        : { id: `blk-${Date.now()}`, type: 'paragraph', text: '' };
+    const nextBlocks = [...draftBlocks, newBlock];
+    setDraftBlocks(nextBlocks);
+    scheduleChapterSave({ blocks: nextBlocks });
+  };
 
   // Floating selection helper for manual highlighting
   const [pendingSelection, setPendingSelection] = useState<{
@@ -452,10 +545,9 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
   const parsedNoteSegments = useMemo(() => {
     const chId = activeChapter?.id ?? '';
-    const md = activeChapter?.structuredNoteMd ?? '';
-    if (!chId || !md.trim()) return [];
-    return parseStructuredNoteToSegments(md, chId);
-  }, [activeChapter?.id, activeChapter?.structuredNoteMd]);
+    if (!chId || !draftNoteMd.trim()) return [];
+    return parseStructuredNoteToSegments(draftNoteMd, chId);
+  }, [activeChapter?.id, draftNoteMd]);
 
   const parsedNoteMap = useMemo(() => {
     const chId = activeChapter?.id ?? '';
@@ -486,7 +578,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   }, [chapterHighlights, parsedNoteMap]);
 
   const handleParagraphMouseUp = (blockId: string, fullText: string) => {
-    if (reciteMode) return;
+    if (reciteMode || editMode) return;
     const sel = window.getSelection();
     const raw = sel?.toString().trim() ?? '';
     if (raw.length < 2) {
@@ -506,6 +598,30 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const renderBlock = (blk: RichBlock) => {
     if (blk.type === 'heading') {
       const sizes = { 1: 24, 2: 20, 3: 17, 4: 16 };
+      if (editMode) {
+        return (
+          <div key={blk.id} className="group flex items-center gap-2 mt-6 mb-2" onClick={(e) => e.stopPropagation()}>
+            <input
+              type="text"
+              value={blk.text}
+              onChange={(e) =>
+                handleUpdateBlock(blk.id, (b) => (b.type === 'heading' ? { ...b, text: e.target.value } : b))
+              }
+              className="flex-1 bg-transparent border-0 outline-none font-semibold p-0"
+              style={{ fontSize: `${sizes[blk.level]}px`, color: 'var(--ink-primary)', fontFamily: 'inherit' }}
+            />
+            <button
+              type="button"
+              onClick={() => handleDeleteBlock(blk.id)}
+              aria-label="删除标题"
+              className="opacity-60 hover:opacity-100 bg-transparent border-0 cursor-pointer p-1"
+              style={{ color: 'var(--ink-tertiary)' }}
+            >
+              <Trash size={15} />
+            </button>
+          </div>
+        );
+      }
       return (
         <h3
           key={blk.id}
@@ -517,6 +633,38 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       );
     }
     if (blk.type === 'paragraph') {
+      if (editMode) {
+        return (
+          <div key={blk.id} className="group flex items-start gap-2 my-3" onClick={(e) => e.stopPropagation()}>
+            <textarea
+              value={blk.text}
+              rows={Math.max(2, Math.ceil(blk.text.length / 36))}
+              placeholder="输入段落内容…"
+              onChange={(e) =>
+                handleUpdateBlock(blk.id, (b) => (b.type === 'paragraph' ? { ...b, text: e.target.value } : b))
+              }
+              className="flex-1 bg-transparent border-0 outline-none resize-none p-0"
+              style={{
+                lineHeight: 1.85,
+                color: 'var(--ink-primary)',
+                fontSize: 'inherit',
+                fontFamily: 'inherit',
+                borderBottom: '0.5px solid var(--hairline)',
+                paddingBottom: '6px',
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => handleDeleteBlock(blk.id)}
+              aria-label="删除段落"
+              className="opacity-60 hover:opacity-100 bg-transparent border-0 cursor-pointer p-1 mt-1"
+              style={{ color: 'var(--ink-tertiary)' }}
+            >
+              <Trash size={15} />
+            </button>
+          </div>
+        );
+      }
       return (
         <p
           key={blk.id}
@@ -539,10 +687,49 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       );
     }
     if (blk.type === 'outline') {
+      if (noteViewStyle === 'mindmap' && viewMode === 'source') {
+        return (
+          <MindMapView
+            key={`${blk.id}-mindmap`}
+            rootTitle={activeChapter?.title ?? book.title}
+            items={blk.items}
+            onChangeItems={(nextItems) => {
+              handleUpdateBlock(blk.id, (b) => (b.type === 'outline' ? { ...b, items: nextItems } : b));
+              if (activeChapter) {
+                const nextMd = serializeOutlineToMarkdown(nextItems, activeChapter.title);
+                setDraftNoteMd(nextMd);
+                scheduleChapterSave({
+                  blocks: draftBlocks.map((b) =>
+                    b.id === blk.id && b.type === 'outline' ? { ...b, items: nextItems } : b
+                  ),
+                  structuredNoteMd: nextMd,
+                });
+              }
+            }}
+            onSwitchToOutline={() => setNoteViewStyle('outline')}
+          />
+        );
+      }
       return (
         <OutlineTreeBlock
           key={blk.id}
           items={blk.items}
+          rootTitle={activeChapter?.title ?? book.title}
+          editable={editMode}
+          onChangeItems={(nextItems) => {
+            handleUpdateBlock(blk.id, (b) => (b.type === 'outline' ? { ...b, items: nextItems } : b));
+            if (activeChapter) {
+              const nextMd = serializeOutlineToMarkdown(nextItems, activeChapter.title);
+              setDraftNoteMd(nextMd);
+              scheduleChapterSave({
+                blocks: draftBlocks.map((b) =>
+                  b.id === blk.id && b.type === 'outline' ? { ...b, items: nextItems } : b
+                ),
+                structuredNoteMd: nextMd,
+              });
+            }
+          }}
+          onOpenMindMap={() => setNoteViewStyle('mindmap')}
           renderText={renderHighlightedText}
           onMouseUpText={handleParagraphMouseUp}
         />
@@ -616,21 +803,49 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const renderStructuredNote = (md: string) => {
     if (!md.trim()) {
       return (
-        <div className="py-16 text-center">
-          <p className="m-0 mb-4" style={{ fontSize: '15px', color: 'var(--ink-secondary)' }}>
+        <div className="py-16 text-center space-y-3">
+          <p className="m-0 mb-2" style={{ fontSize: '15px', color: 'var(--ink-secondary)' }}>
             本节还没有生成整理笔记
           </p>
-          <button
-            type="button"
-            onClick={() => activeChapter && void onRunRuleHighlight(activeChapter, settings.highlightDensity)}
-            className="h-10 px-5 rounded-full border-0 cursor-pointer font-medium"
-            style={{ background: 'var(--accent)', color: 'var(--accent-ink)', fontSize: '14px' }}
-          >
-            立即用本地规则生成
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => activeChapter && void onRunRuleHighlight(activeChapter, settings.highlightDensity)}
+              className="h-10 px-5 rounded-full border-0 cursor-pointer font-medium"
+              style={{ background: 'var(--accent)', color: 'var(--accent-ink)', fontSize: '14px' }}
+            >
+              立即用本地规则生成
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!activeChapter) return;
+                const firstNode: OutlineNode = { id: createOutlineNodeId(), text: '', children: [] };
+                handleUpdateOutlineNotes([firstNode]);
+                setEditMode(true);
+                setNoteViewStyle('outline');
+              }}
+              className="h-10 px-5 rounded-full border-0 cursor-pointer font-medium"
+              style={{ background: 'var(--bg-subtle)', color: 'var(--ink-primary)', fontSize: '14px' }}
+            >
+              从 0 新建大纲笔记
+            </button>
+          </div>
         </div>
       );
     }
+
+    if (noteViewStyle === 'mindmap') {
+      return (
+        <MindMapView
+          rootTitle={activeChapter?.title ?? book.title}
+          items={editableOutlineNodes}
+          onChangeItems={handleUpdateOutlineNotes}
+          onSwitchToOutline={() => setNoteViewStyle('outline')}
+        />
+      );
+    }
+
     const renderNoteSpans = (entry: {
       blockId: string;
       cleanText: string;
@@ -648,6 +863,26 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       if (cursor < entry.cleanText.length) nodes.push(entry.cleanText.slice(cursor));
       return nodes;
     };
+
+    if (editMode) {
+      return (
+        <OutlineTreeBlock
+          items={editableOutlineNodes}
+          rootTitle={activeChapter?.title ?? book.title}
+          editable
+          onChangeItems={handleUpdateOutlineNotes}
+          onOpenMindMap={() => setNoteViewStyle('mindmap')}
+          renderText={(nodeId, text) => {
+            const entry = parsedNoteMap.get(nodeId);
+            return entry ? renderNoteSpans(entry) : text;
+          }}
+          onMouseUpText={(nodeId, text) => {
+            const entry = parsedNoteMap.get(nodeId);
+            handleParagraphMouseUp(nodeId, entry ? entry.cleanText : text);
+          }}
+        />
+      );
+    }
 
     let skippedDuplicateTitle = false;
     const activeTitleNorm = (activeChapter?.title ?? '').trim();
@@ -713,6 +948,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               <OutlineTreeBlock
                 key={`ol-${activeChapter?.id ?? ''}-${seg.lineIdx}`}
                 items={seg.items}
+                rootTitle={activeChapter?.title ?? book.title}
+                onOpenMindMap={() => setNoteViewStyle('mindmap')}
                 renderText={(nodeId, text) => {
                   const entry = parsedNoteMap.get(nodeId);
                   return entry ? renderNoteSpans(entry) : text;
@@ -820,7 +1057,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           if (!sel) setChromeVisible((v) => !v);
         }}
         className={`reader-prose mx-auto px-6 pt-20 pb-32 ${
-          viewMode === 'split' ? 'max-w-[1160px]' : 'max-w-[700px]'
+          viewMode === 'split' || noteViewStyle === 'mindmap' ? 'max-w-[1160px]' : 'max-w-[700px]'
         } ${settings.readerFontFamily === 'serif' ? 'font-serif-editorial' : ''}`}
         style={{ fontSize: `${settings.readerFontSize}px`, color: 'var(--ink-primary)', transition: 'none' }}
       >
@@ -833,10 +1070,43 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           >
             {(viewMode === 'source' || viewMode === 'split') && (
               <article className="min-w-0">
-                <h1 className="mt-2 mb-6 font-bold leading-snug" style={{ fontSize: '24px' }}>
-                  {activeChapter.title}
-                </h1>
-                {activeChapter.blocks.map(renderBlock)}
+                {editMode ? (
+                  <input
+                    type="text"
+                    value={activeChapter.title}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => scheduleChapterSave({ title: e.target.value })}
+                    className="w-full mt-2 mb-6 font-bold leading-snug bg-transparent border-0 outline-none p-0"
+                    style={{ fontSize: '24px', color: 'var(--ink-primary)', fontFamily: 'inherit' }}
+                  />
+                ) : (
+                  <h1 className="mt-2 mb-6 font-bold leading-snug" style={{ fontSize: '24px' }}>
+                    {activeChapter.title}
+                  </h1>
+                )}
+                {draftBlocks.map(renderBlock)}
+                {editMode && (
+                  <div className="flex flex-wrap items-center gap-2.5 mt-6" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      onClick={() => handleAddBlock('outline')}
+                      className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full border-0 cursor-pointer"
+                      style={{ fontSize: '13px', background: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }}
+                    >
+                      <Plus size={14} />
+                      <span>添加大纲树</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAddBlock('paragraph')}
+                      className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full border-0 cursor-pointer"
+                      style={{ fontSize: '13px', background: 'var(--bg-subtle)', color: 'var(--ink-secondary)' }}
+                    >
+                      <Plus size={14} />
+                      <span>添加段落</span>
+                    </button>
+                  </div>
+                )}
               </article>
             )}
 
@@ -850,7 +1120,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                     {activeChapter.title}
                   </h2>
                 )}
-                {renderStructuredNote(activeChapter.structuredNoteMd)}
+                {renderStructuredNote(draftNoteMd)}
               </aside>
             )}
           </div>
@@ -961,6 +1231,43 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           <button
             type="button"
             onClick={() => {
+              setEditMode((e) => !e);
+              if (reciteMode) {
+                setReciteMode(false);
+                setRevealedIds(new Set());
+                setMaskedCells(new Set());
+              }
+            }}
+            className="flex items-center gap-1.5 px-3.5 h-10 rounded-full border-0 cursor-pointer"
+            style={{
+              background: editMode ? 'var(--accent)' : 'transparent',
+              color: editMode ? 'var(--accent-ink)' : 'var(--ink-primary)',
+              fontSize: '14px',
+              fontWeight: 500,
+            }}
+          >
+            <PencilSimple size={17} weight={editMode ? 'fill' : 'regular'} />
+            <span>{editMode ? '完成' : '编辑'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setNoteViewStyle((v) => (v === 'mindmap' ? 'outline' : 'mindmap'))}
+            className="flex items-center gap-1.5 px-3.5 h-10 rounded-full border-0 cursor-pointer"
+            style={{
+              background: noteViewStyle === 'mindmap' ? 'var(--accent-soft)' : 'transparent',
+              color: noteViewStyle === 'mindmap' ? 'var(--accent)' : 'var(--ink-primary)',
+              fontSize: '14px',
+              fontWeight: 500,
+            }}
+          >
+            <TreeStructure size={17} weight={noteViewStyle === 'mindmap' ? 'fill' : 'regular'} />
+            <span>导图</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
               setAiNotice('');
               setAiSheetOpen(true);
             }}
@@ -973,33 +1280,138 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         </div>
       </div>
 
-      {/* TOC Bottom Sheet */}
-      <BottomSheet open={tocOpen} onClose={() => setTocOpen(false)} title="目录">
+      {/* TOC Bottom Sheet (with rename / reorder / delete / create chapter) */}
+      <BottomSheet open={tocOpen} onClose={() => { setTocOpen(false); setEditingChapterId(null); }} title="目录">
         <div className="space-y-0.5">
-          {sortedChapters.map((ch) => {
+          {sortedChapters.map((ch, idx) => {
             const active = ch.id === activeChapter?.id;
+            const isRenaming = editingChapterId === ch.id;
             return (
-              <button
+              <div
                 key={ch.id}
-                type="button"
-                onClick={() => {
-                  handleSelectChapter(ch.id);
-                  setTocOpen(false);
-                }}
-                className="w-full flex items-center justify-between px-3 py-3.5 bg-transparent border-0 text-left cursor-pointer"
-                style={{
-                  borderBottom: '0.5px solid var(--hairline)',
-                  color: active ? 'var(--accent)' : 'var(--ink-primary)',
-                  fontSize: '15px',
-                  fontWeight: active ? 600 : 400,
-                }}
+                className="flex items-center gap-2 px-2 py-2.5"
+                style={{ borderBottom: '0.5px solid var(--hairline)' }}
               >
-                <span className="truncate">{ch.title}</span>
-                {active && <Check size={18} />}
-              </button>
+                {isRenaming ? (
+                  <input
+                    autoFocus
+                    type="text"
+                    value={editingChapterTitle}
+                    onChange={(e) => setEditingChapterTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && editingChapterTitle.trim() && onUpdateChapter) {
+                        void onUpdateChapter({ ...ch, title: editingChapterTitle.trim() });
+                        setEditingChapterId(null);
+                      } else if (e.key === 'Escape') {
+                        setEditingChapterId(null);
+                      }
+                    }}
+                    onBlur={() => {
+                      if (editingChapterTitle.trim() && onUpdateChapter && editingChapterTitle.trim() !== ch.title) {
+                        void onUpdateChapter({ ...ch, title: editingChapterTitle.trim() });
+                      }
+                      setEditingChapterId(null);
+                    }}
+                    className="flex-1 bg-transparent border-0 outline-none px-1"
+                    style={{ fontSize: '15px', color: 'var(--ink-primary)' }}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSelectChapter(ch.id);
+                      setTocOpen(false);
+                    }}
+                    className="flex-1 min-w-0 flex items-center gap-2 px-1 py-1 bg-transparent border-0 text-left cursor-pointer"
+                    style={{
+                      color: active ? 'var(--accent)' : 'var(--ink-primary)',
+                      fontSize: '15px',
+                      fontWeight: active ? 600 : 400,
+                    }}
+                  >
+                    <span className="truncate">{ch.title}</span>
+                    {active && <Check size={16} className="shrink-0" />}
+                  </button>
+                )}
+
+                <div className="flex items-center gap-0.5 shrink-0">
+                  {onMoveChapter && idx > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void onMoveChapter(ch.id, 'up')}
+                      aria-label="上移章节"
+                      className="w-7 h-7 rounded-full border-0 bg-transparent cursor-pointer flex items-center justify-center"
+                      style={{ color: 'var(--ink-tertiary)' }}
+                    >
+                      <CaretUp size={15} />
+                    </button>
+                  )}
+                  {onMoveChapter && idx < sortedChapters.length - 1 && (
+                    <button
+                      type="button"
+                      onClick={() => void onMoveChapter(ch.id, 'down')}
+                      aria-label="下移章节"
+                      className="w-7 h-7 rounded-full border-0 bg-transparent cursor-pointer flex items-center justify-center"
+                      style={{ color: 'var(--ink-tertiary)' }}
+                    >
+                      <CaretDown size={15} />
+                    </button>
+                  )}
+                  {onUpdateChapter && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingChapterId(ch.id);
+                        setEditingChapterTitle(ch.title);
+                      }}
+                      aria-label="重命名章节"
+                      className="w-7 h-7 rounded-full border-0 bg-transparent cursor-pointer flex items-center justify-center"
+                      style={{ color: 'var(--ink-tertiary)' }}
+                    >
+                      <PencilSimple size={15} />
+                    </button>
+                  )}
+                  {onDeleteChapter && sortedChapters.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!window.confirm(`删除章节「${ch.title}」？`)) return;
+                        void Promise.resolve(onDeleteChapter(ch.id)).then(() => {
+                          if (active) {
+                            const fallback = sortedChapters.find((c) => c.id !== ch.id);
+                            if (fallback) setChapterId(fallback.id);
+                          }
+                        });
+                      }}
+                      aria-label="删除章节"
+                      className="w-7 h-7 rounded-full border-0 bg-transparent cursor-pointer flex items-center justify-center"
+                      style={{ color: 'var(--danger)' }}
+                    >
+                      <Trash size={15} />
+                    </button>
+                  )}
+                </div>
+              </div>
             );
           })}
         </div>
+
+        {onCreateChapter && (
+          <button
+            type="button"
+            onClick={async () => {
+              const newChId = await onCreateChapter(book.id, `第 ${sortedChapters.length + 1} 节`);
+              setChapterId(newChId);
+              setEditMode(true);
+              setTocOpen(false);
+            }}
+            className="mt-4 w-full h-11 rounded-xl border-0 cursor-pointer font-medium flex items-center justify-center gap-1.5"
+            style={{ background: 'var(--bg-subtle)', color: 'var(--ink-primary)', fontSize: '14px' }}
+          >
+            <Plus size={16} />
+            <span>新建空白大纲章节</span>
+          </button>
+        )}
       </BottomSheet>
 
       {/* Typography Bottom Sheet */}
@@ -1037,10 +1449,10 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       {/* AI Skill + Offline Rule Organizer Bottom Sheet */}
       <BottomSheet open={aiSheetOpen} onClose={() => setAiSheetOpen(false)} title="整理笔记与划重点">
         <div className="space-y-5">
-          {/* Highlight source filter (import / rule / ai / manual) */}
+          {/* Highlight source filter & batch cleanup (import / rule / ai / manual) */}
           <div className="pb-4" style={{ borderBottom: '0.5px solid var(--hairline)' }}>
             <div className="font-medium mb-2.5" style={{ fontSize: '15px' }}>
-              重点来源筛选
+              重点来源筛选与管理
             </div>
             <div className="flex flex-wrap gap-2">
               {([
@@ -1050,28 +1462,45 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                 ['manual', '手划', 'var(--highlight-line)'],
               ] as const).map(([key, label, dotColor]) => {
                 const active = sourceFilter[key];
+                const count = sourceCounts[key];
                 return (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() =>
-                      setSourceFilter((prev) => ({ ...prev, [key]: !prev[key] }))
-                    }
-                    className="h-8 px-3 rounded-full border-0 cursor-pointer flex items-center gap-1.5 tabular-nums"
-                    style={{
-                      fontSize: '13px',
-                      background: active ? 'var(--bg-subtle)' : 'transparent',
-                      color: active ? 'var(--ink-primary)' : 'var(--ink-tertiary)',
-                      outline: '0.5px solid var(--hairline)',
-                    }}
-                  >
-                    <span
-                      className="w-2 h-2 rounded-full shrink-0"
-                      style={{ background: active ? dotColor : 'var(--ink-tertiary)', opacity: active ? 1 : 0.35 }}
-                    />
-                    <span>{label}</span>
-                    <span>{sourceCounts[key]}</span>
-                  </button>
+                  <div key={key} className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSourceFilter((prev) => ({ ...prev, [key]: !prev[key] }))
+                      }
+                      className="h-8 px-3 rounded-full border-0 cursor-pointer flex items-center gap-1.5 tabular-nums"
+                      style={{
+                        fontSize: '13px',
+                        background: active ? 'var(--bg-subtle)' : 'transparent',
+                        color: active ? 'var(--ink-primary)' : 'var(--ink-tertiary)',
+                        outline: '0.5px solid var(--hairline)',
+                      }}
+                    >
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ background: active ? dotColor : 'var(--ink-tertiary)', opacity: active ? 1 : 0.35 }}
+                      />
+                      <span>{label}</span>
+                      <span>{count}</span>
+                    </button>
+                    {onClearHighlightsBySource && activeChapter && count > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!window.confirm(`清空本节全部 ${count} 条「${label}」重点？`)) return;
+                          void onClearHighlightsBySource(activeChapter.id, key);
+                        }}
+                        aria-label={`清空${label}重点`}
+                        className="bg-transparent border-0 p-1 cursor-pointer"
+                        style={{ fontSize: '13px', color: 'var(--ink-tertiary)' }}
+                        title={`清空${label}重点`}
+                      >
+                        <Trash size={13} />
+                      </button>
+                    )}
+                  </div>
                 );
               })}
             </div>

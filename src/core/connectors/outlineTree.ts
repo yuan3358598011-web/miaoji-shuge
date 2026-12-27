@@ -158,3 +158,241 @@ export function maxOutlineDepth(nodes: OutlineNode[]): number {
   walk(nodes, 0);
   return max;
 }
+
+export function createOutlineNodeId(prefix = 'on'): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+/**
+ * Serialize an OutlineNode forest back into 2-space indented Markdown,
+ * keeping `注：` notes attached under their parent node.
+ */
+export function serializeOutlineToMarkdown(
+  nodes: OutlineNode[],
+  chapterTitle?: string
+): string {
+  const lines: string[] = [];
+  if (chapterTitle && chapterTitle.trim()) {
+    lines.push(`## ${chapterTitle.trim()}`);
+  }
+  const walk = (list: OutlineNode[], depth: number) => {
+    const indent = '  '.repeat(depth);
+    for (const n of list) {
+      const text = n.text.replace(/\n+/g, ' ').trim();
+      lines.push(`${indent}- ${text || '未命名节点'}`);
+      if (n.note && n.note.trim()) {
+        lines.push(`${indent}  注：${n.note.replace(/\n+/g, ' ').trim()}`);
+      }
+      if (n.children.length > 0) walk(n.children, depth + 1);
+    }
+  };
+  walk(nodes, 0);
+  return lines.join('\n');
+}
+
+export interface OutlineLookupResult {
+  node: OutlineNode;
+  siblings: OutlineNode[];
+  index: number;
+  path: OutlineNode[];
+}
+
+export function findOutlineNode(
+  nodes: OutlineNode[],
+  targetId: string,
+  path: OutlineNode[] = []
+): OutlineLookupResult | null {
+  for (let i = 0; i < nodes.length; i += 1) {
+    const n = nodes[i];
+    if (n.id === targetId) {
+      return { node: n, siblings: nodes, index: i, path: [...path, n] };
+    }
+    if (n.children.length > 0) {
+      const found = findOutlineNode(n.children, targetId, [...path, n]);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+export function cloneOutlineTree(nodes: OutlineNode[]): OutlineNode[] {
+  return nodes.map((n) => ({
+    id: n.id,
+    text: n.text,
+    ...(n.note ? { note: n.note } : {}),
+    children: cloneOutlineTree(n.children),
+  }));
+}
+
+export function updateOutlineNodeText(
+  nodes: OutlineNode[],
+  targetId: string,
+  text: string
+): OutlineNode[] {
+  return nodes.map((n) => {
+    if (n.id === targetId) return { ...n, text };
+    if (n.children.length > 0) {
+      return { ...n, children: updateOutlineNodeText(n.children, targetId, text) };
+    }
+    return n;
+  });
+}
+
+export function updateOutlineNodeNote(
+  nodes: OutlineNode[],
+  targetId: string,
+  note: string
+): OutlineNode[] {
+  const trimmed = note.trim();
+  return nodes.map((n) => {
+    if (n.id === targetId) {
+      if (!trimmed) {
+        const { note: _removed, ...rest } = n;
+        return { ...rest, children: n.children };
+      }
+      return { ...n, note: trimmed };
+    }
+    if (n.children.length > 0) {
+      return { ...n, children: updateOutlineNodeNote(n.children, targetId, note) };
+    }
+    return n;
+  });
+}
+
+/**
+ * Mubu `Enter` action: inserts a new sibling immediately after `targetId`.
+ */
+export function insertOutlineSiblingAfter(
+  nodes: OutlineNode[],
+  targetId: string,
+  text = ''
+): { next: OutlineNode[]; newId: string } {
+  const next = cloneOutlineTree(nodes);
+  const newId = createOutlineNodeId();
+  const newNode: OutlineNode = { id: newId, text, children: [] };
+  const found = findOutlineNode(next, targetId);
+  if (!found) {
+    next.push(newNode);
+    return { next, newId };
+  }
+  found.siblings.splice(found.index + 1, 0, newNode);
+  return { next, newId };
+}
+
+/**
+ * Adds a new child node under `parentId`.
+ */
+export function insertOutlineChild(
+  nodes: OutlineNode[],
+  parentId: string,
+  text = ''
+): { next: OutlineNode[]; newId: string } {
+  const next = cloneOutlineTree(nodes);
+  const newId = createOutlineNodeId();
+  const newNode: OutlineNode = { id: newId, text, children: [] };
+  const found = findOutlineNode(next, parentId);
+  if (!found) {
+    next.push(newNode);
+    return { next, newId };
+  }
+  found.node.children.push(newNode);
+  return { next, newId };
+}
+
+/**
+ * Mubu `Tab` action: indents node as the last child of its previous sibling.
+ */
+export function indentOutlineNode(
+  nodes: OutlineNode[],
+  targetId: string
+): OutlineNode[] {
+  const next = cloneOutlineTree(nodes);
+  const found = findOutlineNode(next, targetId);
+  if (!found || found.index === 0) return nodes;
+  const prevSibling = found.siblings[found.index - 1];
+  const [moved] = found.siblings.splice(found.index, 1);
+  prevSibling.children.push(moved);
+  return next;
+}
+
+/**
+ * Mubu `Shift+Tab` action: outdents node to become the sibling right after its parent.
+ */
+export function outdentOutlineNode(
+  nodes: OutlineNode[],
+  targetId: string
+): OutlineNode[] {
+  const next = cloneOutlineTree(nodes);
+  const found = findOutlineNode(next, targetId);
+  if (!found || found.path.length < 2) return nodes;
+  const parent = found.path[found.path.length - 2];
+  const grandFound = findOutlineNode(next, parent.id);
+  if (!grandFound) return nodes;
+  const [moved] = found.siblings.splice(found.index, 1);
+  grandFound.siblings.splice(grandFound.index + 1, 0, moved);
+  return next;
+}
+
+/**
+ * Removes a node by ID. Returns the node ID that should receive focus next.
+ */
+export function deleteOutlineNode(
+  nodes: OutlineNode[],
+  targetId: string
+): { next: OutlineNode[]; focusId: string | null } {
+  const flatIds: string[] = [];
+  const collect = (list: OutlineNode[]) => {
+    for (const n of list) {
+      flatIds.push(n.id);
+      if (n.children.length > 0) collect(n.children);
+    }
+  };
+  collect(nodes);
+  const flatIdx = flatIds.indexOf(targetId);
+  const focusId = flatIdx > 0 ? flatIds[flatIdx - 1] : flatIds[1] ?? null;
+
+  const next = cloneOutlineTree(nodes);
+  const found = findOutlineNode(next, targetId);
+  if (!found) return { next: nodes, focusId: null };
+  found.siblings.splice(found.index, 1);
+  return { next, focusId };
+}
+
+/**
+ * Extract an editable OutlineNode[] forest from structuredNoteMd,
+ * falling back to converting existing note segments cleanly.
+ */
+export function extractEditableOutlineFromMarkdown(
+  md: string,
+  chapterId: string
+): OutlineNode[] {
+  if (!md.trim()) return [];
+  const segs = parseStructuredNoteToSegments(md, chapterId);
+  const nodes: OutlineNode[] = [];
+  for (const seg of segs) {
+    if (seg.kind === 'outline') {
+      const stripMeta = (list: StructuredOutlineNode[]): OutlineNode[] =>
+        list.map((n) => ({
+          id: n.id,
+          text: n.text,
+          ...(n.note ? { note: n.note } : {}),
+          children: stripMeta(n.children),
+        }));
+      nodes.push(...stripMeta(seg.items));
+    } else if (seg.kind === 'heading' && seg.level >= 3) {
+      nodes.push({
+        id: `note-${chapterId}-${seg.lineIdx}`,
+        text: seg.text,
+        children: [],
+      });
+    } else if (seg.kind === 'paragraph' || seg.kind === 'blockquote') {
+      nodes.push({
+        id: `note-${chapterId}-${seg.lineIdx}`,
+        text: seg.text,
+        children: [],
+      });
+    }
+  }
+  return nodes;
+}
+

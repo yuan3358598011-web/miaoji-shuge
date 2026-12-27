@@ -40,6 +40,7 @@ import {
   WebDavTransport,
 } from './core/sync/syncTransport';
 import { buildOfflineDiagnostics } from './core/analytics/studyTelemetry';
+import { createOutlineNodeId, serializeOutlineToMarkdown } from './core/connectors/outlineTree';
 import { LiquidGlassNav, type MainTab } from './components/ui/LiquidGlassNav';
 import { BookshelfPage } from './components/bookshelf/BookshelfPage';
 import { ImportSheet } from './components/bookshelf/ImportSheet';
@@ -102,6 +103,7 @@ export const App: React.FC = () => {
 
   // Overlay states
   const [importOpen, setImportOpen] = useState(false);
+  const [importInitialTab, setImportInitialTab] = useState<'create' | 'files'>('files');
   const [importTargetBookId, setImportTargetBookId] = useState<string | undefined>(undefined);
   const [aiPromptState, setAiPromptState] = useState<{ open: boolean; contextLabel: string }>({
     open: false,
@@ -112,6 +114,7 @@ export const App: React.FC = () => {
     bookId: string;
     chapterId?: string;
     reciteMode?: boolean;
+    editMode?: boolean;
   } | null>(null);
   const [flashcardQueue, setFlashcardQueue] = useState<Flashcard[] | null>(null);
   const [isRefreshingDiag, setIsRefreshingDiag] = useState(false);
@@ -434,6 +437,134 @@ export const App: React.FC = () => {
     [reloadAll]
   );
 
+  const handleClearHighlightsBySource = useCallback(
+    async (chapterId: string, source: Highlight['source']) => {
+      const ch = await db.chapters.get(chapterId);
+      if (!ch) return;
+      const toRemove = await db.highlights
+        .where('chapterId')
+        .equals(chapterId)
+        .filter((h) => h.source === source)
+        .primaryKeys();
+      if (toRemove.length > 0) {
+        await db.highlights.bulkDelete(toRemove);
+        await refreshBookCounts(ch.bookId, db);
+        await reloadAll();
+      }
+    },
+    [reloadAll]
+  );
+
+  const handleCreateBlankNote = useCallback(
+    async (options: { title: string; tags: string[]; coverVariant: Book['coverVariant'] }) => {
+      const now = Date.now();
+      const bookId = `book-note-${now}-${Math.random().toString(36).slice(2, 6)}`;
+      const chId = `ch-note-${now}-${Math.random().toString(36).slice(2, 6)}`;
+      const rootNode = { id: createOutlineNodeId(), text: '核心观点', children: [] };
+      const book: Book = {
+        id: bookId,
+        title: options.title,
+        tags: options.tags.length > 0 ? options.tags : ['笔记'],
+        origin: 'local',
+        primaryFormat: 'md',
+        coverVariant: options.coverVariant,
+        sourceBlobIds: [],
+        chapterCount: 1,
+        highlightCount: 0,
+        lastOpenedAt: now,
+        progressPct: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const ch: Chapter = {
+        id: chId,
+        bookId,
+        title: options.title,
+        order: 0,
+        sourceFileName: `${options.title}.md`,
+        sourceFormat: 'md',
+        blocks: [{ id: `blk-${now}`, type: 'outline', items: [rootNode] }],
+        structuredNoteMd: serializeOutlineToMarkdown([rootNode], options.title),
+        createdAt: now,
+      };
+      await db.books.put(book);
+      await db.chapters.put(ch);
+      await reloadAll();
+      setReaderState({ bookId, chapterId: chId, editMode: true });
+    },
+    [reloadAll]
+  );
+
+  const handleUpdateChapter = useCallback(
+    async (chapter: Chapter) => {
+      await db.chapters.put(chapter);
+      const b = await db.books.get(chapter.bookId);
+      if (b) {
+        await db.books.put({ ...b, updatedAt: Date.now() });
+      }
+      await reloadAll();
+    },
+    [reloadAll]
+  );
+
+  const handleCreateChapter = useCallback(
+    async (bookId: string, title?: string): Promise<string> => {
+      const now = Date.now();
+      const existingCount = await db.chapters.where('bookId').equals(bookId).count();
+      const chId = `ch-${now}-${Math.random().toString(36).slice(2, 6)}`;
+      const finalTitle = (title ?? `第 ${existingCount + 1} 节`).trim() || `第 ${existingCount + 1} 节`;
+      const rootNode = { id: createOutlineNodeId(), text: '', children: [] };
+      const ch: Chapter = {
+        id: chId,
+        bookId,
+        title: finalTitle,
+        order: existingCount,
+        sourceFileName: `${finalTitle}.md`,
+        sourceFormat: 'md',
+        blocks: [{ id: `blk-${now}`, type: 'outline', items: [rootNode] }],
+        structuredNoteMd: serializeOutlineToMarkdown([rootNode], finalTitle),
+        createdAt: now,
+      };
+      await db.chapters.put(ch);
+      await refreshBookCounts(bookId, db);
+      await reloadAll();
+      return chId;
+    },
+    [reloadAll]
+  );
+
+  const handleDeleteChapter = useCallback(
+    async (chapterId: string) => {
+      const ch = await db.chapters.get(chapterId);
+      if (!ch) return;
+      await db.highlights.where('chapterId').equals(chapterId).delete();
+      await db.flashcards.where('chapterId').equals(chapterId).delete();
+      await db.chapters.delete(chapterId);
+      await refreshBookCounts(ch.bookId, db);
+      await reloadAll();
+    },
+    [reloadAll]
+  );
+
+  const handleMoveChapter = useCallback(
+    async (chapterId: string, dir: 'up' | 'down') => {
+      const target = await db.chapters.get(chapterId);
+      if (!target) return;
+      const list = (await db.chapters.where('bookId').equals(target.bookId).toArray()).sort(
+        (a, b) => a.order - b.order
+      );
+      const idx = list.findIndex((c) => c.id === chapterId);
+      const swapIdx = dir === 'up' ? idx - 1 : idx + 1;
+      if (idx < 0 || swapIdx < 0 || swapIdx >= list.length) return;
+      const copy = [...list];
+      const [moved] = copy.splice(idx, 1);
+      copy.splice(swapIdx, 0, moved);
+      await db.chapters.bulkPut(copy.map((c, order) => ({ ...c, order })));
+      await reloadAll();
+    },
+    [reloadAll]
+  );
+
   const handleCreateFlashcardFromText = useCallback(
     async (chapterId: string, front: string, back: string) => {
       const ch = chapters.find((c) => c.id === chapterId);
@@ -684,12 +815,14 @@ export const App: React.FC = () => {
           activeProvider={activeProvider}
           initialChapterId={readerState.chapterId}
           initialReciteMode={readerState.reciteMode}
+          initialEditMode={readerState.editMode}
           onBack={() => setReaderState(null)}
           onUpdateSettings={(patch) => void handleUpdateSettings(patch)}
           onAddManualHighlight={(chId, blkId, text, start, end) =>
             void handleAddManualHighlight(chId, blkId, text, start, end)
           }
           onRemoveHighlight={(id) => void handleRemoveHighlight(id)}
+          onClearHighlightsBySource={handleClearHighlightsBySource}
           onCreateFlashcardFromText={(chId, front, back) =>
             void handleCreateFlashcardFromText(chId, front, back)
           }
@@ -698,6 +831,10 @@ export const App: React.FC = () => {
           onOpenAiSetup={() =>
             setAiPromptState({ open: true, contextLabel: 'AI 技能包智能整理' })
           }
+          onUpdateChapter={handleUpdateChapter}
+          onCreateChapter={handleCreateChapter}
+          onDeleteChapter={handleDeleteChapter}
+          onMoveChapter={handleMoveChapter}
           onRecordStudySeconds={(bId, mode, sec) =>
             void handleRecordStudySeconds(bId, mode, sec)
           }
@@ -715,6 +852,12 @@ export const App: React.FC = () => {
               onOpenBook={(book) => setReaderState({ bookId: book.id })}
               onOpenImport={(targetId) => {
                 setImportTargetBookId(targetId);
+                setImportInitialTab('files');
+                setImportOpen(true);
+              }}
+              onOpenCreateNote={() => {
+                setImportTargetBookId(undefined);
+                setImportInitialTab('create');
                 setImportOpen(true);
               }}
               onDeleteBook={(id) => void handleDeleteBook(id)}
@@ -866,9 +1009,11 @@ export const App: React.FC = () => {
         onClose={() => setImportOpen(false)}
         books={books}
         targetBookId={importTargetBookId}
+        initialTab={importInitialTab}
         defaultDensity={settings.highlightDensity}
         onImportFiles={handleImportFiles}
         onImportMubuShare={handleImportMubuShare}
+        onCreateNote={handleCreateBlankNote}
       />
 
       <AiSetupPromptSheet

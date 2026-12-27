@@ -2,7 +2,18 @@ import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
 import { parseObsidianMarkdown, exportBookToObsidianMarkdown } from '../connectors/obsidianConnector';
 import { detectMubuOrigin, parseMubuHtml, parseMubuOpml } from '../connectors/mubuConnector';
-import { maxOutlineDepth, parseStructuredNoteToSegments } from '../connectors/outlineTree';
+import {
+  deleteOutlineNode,
+  extractEditableOutlineFromMarkdown,
+  indentOutlineNode,
+  insertOutlineChild,
+  insertOutlineSiblingAfter,
+  maxOutlineDepth,
+  outdentOutlineNode,
+  parseStructuredNoteToSegments,
+  serializeOutlineToMarkdown,
+  updateOutlineNodeNote,
+} from '../connectors/outlineTree';
 import { parseEpubBuffer, parsePptxBuffer } from '../parsers/documentParser';
 import { runOfflineRuleHighlight } from '../highlighters/ruleHighlighter';
 
@@ -244,5 +255,37 @@ $$
     expect(res.highlights.some((h) => h.source === 'rule' && h.blockId === 'on-2')).toBe(true);
     // Preserves nested indentation in generated structuredNoteMd
     expect(res.structuredNoteMd).toContain('\n  - 社会工作本质是一种科学的助人活动。');
+  });
+
+  it('supports Mubu-style outline editing (sibling/child/indent/outdent/note/delete) and Markdown round-trip', () => {
+    const initial = [
+      { id: 'n1', text: '第一章 概念', children: [] },
+    ];
+    // Enter sibling
+    const sib = insertOutlineSiblingAfter(initial, 'n1', '核心定义');
+    expect(sib.next.length).toBe(2);
+    // Tab indent second node under first
+    const indented = indentOutlineNode(sib.next, sib.newId);
+    expect(indented.length).toBe(1);
+    expect(indented[0].children[0].text).toBe('核心定义');
+    // Add child + note
+    const withChild = insertOutlineChild(indented, sib.newId, '助人自助');
+    const withNote = updateOutlineNodeNote(withChild.next, withChild.newId, '必背考点');
+    expect(withNote[0].children[0].children[0].note).toBe('必背考点');
+    // Shift+Tab outdent child up one level
+    const outdented = outdentOutlineNode(withNote, withChild.newId);
+    expect(outdented[0].children.length).toBe(2);
+    // Round-trip Markdown serialization -> parse back
+    const md = serializeOutlineToMarkdown(outdented, '社会工作');
+    expect(md).toContain('## 社会工作');
+    expect(md).toContain('  - 助人自助');
+    expect(md).toContain('    注：必背考点');
+    const parsedBack = extractEditableOutlineFromMarkdown(md, 'ch-rt');
+    expect(parsedBack.length).toBe(1);
+    expect(parsedBack[0].children[1].note).toBe('必背考点');
+    // Delete node and return previous focus id
+    const deleted = deleteOutlineNode(outdented, withChild.newId);
+    expect(deleted.next[0].children.length).toBe(1);
+    expect(deleted.focusId).toBe(sib.newId);
   });
 });

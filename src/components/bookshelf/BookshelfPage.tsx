@@ -10,6 +10,7 @@ import {
   Image as ImageIcon,
   DownloadSimple,
   CaretUpDown,
+  NotePencil,
 } from '@phosphor-icons/react';
 import type { Book } from '../../core/domain/types';
 import { BookCover } from './BookCover';
@@ -21,6 +22,7 @@ interface BookshelfPageProps {
   coverUrls: Record<string, string>;
   onOpenBook: (book: Book) => void;
   onOpenImport: (targetBookId?: string) => void;
+  onOpenCreateNote?: () => void;
   onDeleteBook: (bookId: string) => void;
   onUpdateCoverVariant: (bookId: string, variant: Book['coverVariant']) => void;
   onUploadCustomCover: (bookId: string, file: File) => void;
@@ -48,6 +50,7 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
   coverUrls,
   onOpenBook,
   onOpenImport,
+  onOpenCreateNote,
   onDeleteBook,
   onUpdateCoverVariant,
   onUploadCustomCover,
@@ -123,6 +126,24 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
             style={{ color: 'var(--ink-primary)' }}
           />
         </div>
+
+        {onOpenCreateNote && (
+          <button
+            type="button"
+            onClick={onOpenCreateNote}
+            aria-label="从 0 新建笔记"
+            title="新建笔记"
+            className="w-11 h-11 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+            style={{
+              background: 'var(--bg-surface)',
+              border: '0.5px solid var(--hairline)',
+              color: 'var(--accent)',
+              boxShadow: '0 4px 16px -6px rgba(0,0,0,0.08)',
+            }}
+          >
+            <NotePencil size={20} weight="regular" />
+          </button>
+        )}
 
         <button
           type="button"

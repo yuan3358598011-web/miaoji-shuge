@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@source not "../.agents";
+@source not "../.claude";
 @import "katex/dist/katex.min.css";
 
 /* Four restrained themes per DESIGN.md (>=92% quiet neutral surface, <4% accent) */

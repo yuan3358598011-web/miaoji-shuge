@@ -9,28 +9,77 @@ interface ImportSheetProps {
   onClose: () => void;
   books: Book[];
   targetBookId?: string;
+  initialTab?: 'create' | 'files' | 'mubu' | 'obsidian';
   defaultDensity: HighlightDensity;
   onImportFiles: (files: File[], options: { targetBookId?: string; autoHighlight: boolean; density: HighlightDensity }) => Promise<void>;
   onImportMubuShare: (shareUrl: string, options: { targetBookId?: string }) => Promise<void>;
+  onCreateNote?: (options: { title: string; tags: string[]; coverVariant: Book['coverVariant'] }) => Promise<void>;
 }
+
+const NOTE_COVER_OPTIONS: Array<{ id: Book['coverVariant']; label: string; color: string }> = [
+  { id: 'ivory', label: '素白', color: '#FAF9F5' },
+  { id: 'linen', label: '亚麻', color: '#F4F1EA' },
+  { id: 'stone', label: '暖灰', color: '#F0F1F2' },
+  { id: 'mist', label: '雾青', color: '#EFF3F6' },
+  { id: 'slate', label: '炭黑', color: '#252629' },
+];
 
 export const ImportSheet: React.FC<ImportSheetProps> = ({
   open,
   onClose,
   books,
   targetBookId,
+  initialTab = 'files',
   defaultDensity,
   onImportFiles,
   onImportMubuShare,
+  onCreateNote,
 }) => {
-  const [tab, setTab] = useState<'files' | 'mubu' | 'obsidian'>('files');
+  const [tab, setTab] = useState<'create' | 'files' | 'mubu' | 'obsidian'>(
+    targetBookId ? 'files' : initialTab
+  );
   const [selectedBookId, setSelectedBookId] = useState<string>(targetBookId ?? '');
   const [autoHighlight, setAutoHighlight] = useState(true);
   const [density, setDensity] = useState<HighlightDensity>(defaultDensity);
   const [shareUrl, setShareUrl] = useState('');
+  const [noteTitle, setNoteTitle] = useState('');
+  const [noteTags, setNoteTags] = useState('');
+  const [noteCover, setNoteCover] = useState<Book['coverVariant']>('ivory');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [dragging, setDragging] = useState(false);
+
+  React.useEffect(() => {
+    if (open) {
+      setTab(targetBookId ? 'files' : initialTab);
+      setError('');
+    }
+  }, [open, targetBookId, initialTab]);
+
+  const handleCreateSubmit = async () => {
+    if (!onCreateNote) return;
+    const trimmed = noteTitle.trim();
+    if (!trimmed) {
+      setError('请先输入笔记书名');
+      return;
+    }
+    setError('');
+    setBusy(true);
+    try {
+      const tags = noteTags
+        .split(/[,，、\s]+/)
+        .map((t) => t.trim())
+        .filter(Boolean);
+      await onCreateNote({ title: trimmed, tags, coverVariant: noteCover });
+      setNoteTitle('');
+      setNoteTags('');
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '新建笔记失败');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
@@ -67,11 +116,15 @@ export const ImportSheet: React.FC<ImportSheetProps> = ({
   };
 
   return (
-    <BottomSheet open={open} onClose={onClose} title={targetBookId ? '追加新材料章节' : '导入学习材料'}>
+    <BottomSheet
+      open={open}
+      onClose={onClose}
+      title={targetBookId ? '追加新材料章节' : tab === 'create' ? '从 0 新建笔记' : '导入学习材料'}
+    >
       <div className="space-y-5">
         {/* Segmented source selector with sliding active pill */}
         <SegmentedControl
-          ariaLabel="导入来源"
+          ariaLabel="新建或导入来源"
           fullWidth
           size="md"
           value={tab}
@@ -79,15 +132,98 @@ export const ImportSheet: React.FC<ImportSheetProps> = ({
             setTab(next);
             setError('');
           }}
-          options={[
-            { id: 'files', label: '本地文档' },
-            { id: 'mubu', label: '幕布导入' },
-            { id: 'obsidian', label: 'Obsidian' },
-          ]}
+          options={
+            targetBookId
+              ? [
+                  { id: 'files', label: '本地文档' },
+                  { id: 'mubu', label: '幕布导入' },
+                  { id: 'obsidian', label: 'Obsidian' },
+                ]
+              : [
+                  { id: 'create', label: '新建笔记' },
+                  { id: 'files', label: '本地文档' },
+                  { id: 'mubu', label: '幕布' },
+                  { id: 'obsidian', label: 'Obsidian' },
+                ]
+          }
         />
 
+        {tab === 'create' && !targetBookId && (
+          <div key="create" className="space-y-4 animate-pane-fade">
+            <div className="rounded-2xl overflow-hidden" style={{ background: 'var(--bg-canvas)' }}>
+              <div className="px-4 py-3" style={{ borderBottom: '0.5px solid var(--hairline)' }}>
+                <label className="block mb-1" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
+                  书名 / 主题
+                </label>
+                <input
+                  type="text"
+                  value={noteTitle}
+                  onChange={(e) => setNoteTitle(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void handleCreateSubmit();
+                  }}
+                  placeholder="例如：社会工作高频考点"
+                  className="w-full bg-transparent border-0 outline-none p-0"
+                  style={{ fontSize: '15px', color: 'var(--ink-primary)' }}
+                />
+              </div>
+              <div className="px-4 py-3">
+                <label className="block mb-1" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
+                  标签（可选，空格或逗号分隔）
+                </label>
+                <input
+                  type="text"
+                  value={noteTags}
+                  onChange={(e) => setNoteTags(e.target.value)}
+                  placeholder="考研 笔记"
+                  className="w-full bg-transparent border-0 outline-none p-0"
+                  style={{ fontSize: '15px', color: 'var(--ink-primary)' }}
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="mb-2" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
+                素雅纸质封面
+              </div>
+              <div className="flex items-center gap-2.5">
+                {NOTE_COVER_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setNoteCover(opt.id)}
+                    className="flex items-center gap-1.5 h-9 px-3 rounded-full border-0 cursor-pointer"
+                    style={{
+                      fontSize: '13px',
+                      background: noteCover === opt.id ? 'var(--accent-soft)' : 'var(--bg-subtle)',
+                      color: noteCover === opt.id ? 'var(--accent)' : 'var(--ink-primary)',
+                      outline: noteCover === opt.id ? '1px solid var(--accent)' : '0.5px solid var(--hairline)',
+                    }}
+                  >
+                    <span
+                      className="w-3.5 h-3.5 rounded-full shrink-0"
+                      style={{ background: opt.color, border: '0.5px solid rgba(0,0,0,0.16)' }}
+                    />
+                    <span>{opt.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleCreateSubmit()}
+              className="w-full h-11 rounded-xl border-0 cursor-pointer font-medium disabled:opacity-50"
+              style={{ background: 'var(--accent)', color: 'var(--accent-ink)', fontSize: '15px' }}
+            >
+              {busy ? '创建中…' : '创建并开始写作'}
+            </button>
+          </div>
+        )}
+
         {/* Target book choice */}
-        {!targetBookId && books.length > 0 && (
+        {tab !== 'create' && !targetBookId && books.length > 0 && (
           <div className="flex items-center justify-between gap-3">
             <label htmlFor="import-target" style={{ fontSize: '14px', color: 'var(--ink-secondary)' }}>
               归档位置
