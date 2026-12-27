@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
   MagnifyingGlass,
   X,
@@ -24,8 +23,8 @@ interface KnowledgeSidebarProps {
 }
 
 /**
- * Mubu-inspired collapsible left knowledge sidebar.
- * Portal-rendered to document.body so it slides smoothly above the reading surface without transform clipping.
+ * Mubu-inspired collapsible left knowledge sidebar at the SAME layout level as the reader.
+ * Smoothly pushes the reader column aside instead of floating above it with a backdrop.
  */
 export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
   open,
@@ -59,34 +58,32 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
     } else if (onJumpToBook) {
       onJumpToBook(bookId, chapterId, nodeId);
     }
-    onClose();
+    // Keep sidebar open on wide tablets/desktops so users can browse multiple notes smoothly;
+    // collapse automatically only on narrow phone viewports.
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      onClose();
+    }
   };
 
-  if (typeof document === 'undefined') return null;
-
-  return createPortal(
-    <>
-      <div
-        className="kb-sidebar-backdrop fixed inset-0 z-40"
-        data-open={open ? 'true' : 'false'}
-        style={{ background: 'rgba(15, 20, 24, 0.22)' }}
-        onClick={onClose}
-        aria-hidden={!open}
-      />
-
-      <aside
-        className="kb-sidebar-panel fixed inset-y-0 left-0 z-50 w-[300px] max-w-[84vw] flex flex-col pt-safe pb-safe"
-        data-open={open ? 'true' : 'false'}
-        aria-label="知识库侧边栏"
-        aria-hidden={!open}
-        style={{
-          background: 'var(--bg-canvas)',
-          borderRight: '1px solid var(--hairline)',
-          fontFamily: 'var(--font-sans)',
-        }}
-      >
+  return (
+    <aside
+      aria-label="知识库侧边栏"
+      aria-hidden={!open}
+      className="shrink-0 h-full overflow-hidden flex flex-col"
+      style={{
+        width: open ? '280px' : '0px',
+        maxWidth: '82vw',
+        opacity: open ? 1 : 0,
+        borderRight: open ? '1px solid var(--hairline)' : '0px solid transparent',
+        background: 'var(--bg-canvas)',
+        fontFamily: 'var(--font-sans)',
+        transition:
+          'width 320ms var(--ease-damped), opacity 220ms ease, border-color 220ms ease',
+      }}
+    >
+      <div className="w-[280px] max-w-[82vw] h-full flex flex-col pt-safe pb-safe">
         {/* Top row */}
-        <div className="flex items-center justify-between px-4 pb-3">
+        <div className="flex items-center justify-between px-4 pb-3 shrink-0">
           <div className="flex items-center gap-2" style={{ color: 'var(--ink-primary)' }}>
             <SidebarSimple size={18} />
             <span className="font-semibold" style={{ fontSize: '15px' }}>
@@ -104,15 +101,16 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
           </button>
         </div>
 
-        {/* Instant global knowledge search */}
-        <div className="px-4 pb-3">
+        {/* Instant global knowledge search (type="text" avoids browser's extra blue clear X) */}
+        <div className="px-4 pb-3 shrink-0">
           <div
             className="flex items-center gap-2 px-3 h-9 rounded-full"
             style={{ background: 'var(--bg-subtle)' }}
           >
             <MagnifyingGlass size={15} style={{ color: 'var(--ink-tertiary)' }} className="shrink-0" />
             <input
-              type="search"
+              type="text"
+              inputMode="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="搜索文档或知识点…"
@@ -124,7 +122,7 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
                 type="button"
                 onClick={() => setQuery('')}
                 aria-label="清空搜索"
-                className="bg-transparent border-0 p-0 cursor-pointer flex items-center"
+                className="bg-transparent border-0 p-0 cursor-pointer flex items-center shrink-0"
                 style={{ color: 'var(--ink-tertiary)' }}
               >
                 <X size={14} />
@@ -135,7 +133,7 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
 
         {/* Tabs (when not searching) */}
         {!query.trim() && (
-          <div className="px-4 pb-3">
+          <div className="px-4 pb-3 shrink-0">
             <SegmentedControl
               ariaLabel="侧边栏视图"
               value={tab}
@@ -234,10 +232,7 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
                   <button
                     key={ch.id}
                     type="button"
-                    onClick={() => {
-                      onSelectChapter(ch.id);
-                      onClose();
-                    }}
+                    onClick={() => handleJump(activeBookId, ch.id)}
                     className="w-full text-left px-3 py-2.5 rounded-xl border-0 cursor-pointer truncate"
                     style={{
                       fontSize: '14px',
@@ -253,8 +248,7 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
             </div>
           )}
         </div>
-      </aside>
-    </>,
-    document.body
+      </div>
+    </aside>
   );
 };

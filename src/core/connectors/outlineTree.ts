@@ -396,3 +396,76 @@ export function extractEditableOutlineFromMarkdown(
   return nodes;
 }
 
+export type NoteWithTableChunk =
+  | { kind: 'outline'; markdown: string }
+  | { kind: 'table'; headers: string[]; rows: string[][] };
+
+function stripBulletPrefix(line: string): string {
+  return line.replace(/^\s*(?:[-*•+]\s+)/, '').trim();
+}
+
+function isTableRowLine(line: string): boolean {
+  const s = stripBulletPrefix(line);
+  return s.startsWith('|') && s.endsWith('|') && s.split('|').length >= 3;
+}
+
+function isTableSeparatorLine(line: string): boolean {
+  const s = stripBulletPrefix(line);
+  if (!isTableRowLine(s)) return false;
+  const cells = s
+    .slice(1, -1)
+    .split('|')
+    .map((c) => c.trim());
+  return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+}
+
+function parseTableCells(line: string): string[] {
+  const s = stripBulletPrefix(line);
+  return s
+    .slice(1, -1)
+    .split('|')
+    .map((c) => c.trim());
+}
+
+/**
+ * Splits a structured note Markdown string into alternating `outline` and `table` chunks,
+ * recognizing both plain Markdown pipe tables and bullet-prefixed table rows (`- | a | b |`).
+ */
+export function splitMarkdownNoteWithTables(md: string): NoteWithTableChunk[] {
+  const lines = md.split(/\r?\n/);
+  const chunks: NoteWithTableChunk[] = [];
+  let outlineBuf: string[] = [];
+
+  const flushOutline = () => {
+    const joined = outlineBuf.join('\n').trim();
+    if (joined) chunks.push({ kind: 'outline', markdown: joined });
+    outlineBuf = [];
+  };
+
+  let i = 0;
+  while (i < lines.length) {
+    if (
+      i + 1 < lines.length &&
+      isTableRowLine(lines[i]) &&
+      isTableSeparatorLine(lines[i + 1])
+    ) {
+      flushOutline();
+      const headers = parseTableCells(lines[i]);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && isTableRowLine(lines[i])) {
+        if (!isTableSeparatorLine(lines[i])) {
+          rows.push(parseTableCells(lines[i]));
+        }
+        i += 1;
+      }
+      chunks.push({ kind: 'table', headers, rows });
+      continue;
+    }
+    outlineBuf.push(lines[i]);
+    i += 1;
+  }
+
+  flushOutline();
+  return chunks;
+}

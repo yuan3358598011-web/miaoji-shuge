@@ -50,6 +50,7 @@ import {
   extractEditableOutlineFromMarkdown,
   parseStructuredNoteToSegments,
   serializeOutlineToMarkdown,
+  splitMarkdownNoteWithTables,
 } from '../../core/connectors/outlineTree';
 import { readBinaryBlob } from '../../core/storage/db';
 import { AntiIdleStudyTimer } from '../../core/analytics/studyTelemetry';
@@ -278,6 +279,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const editMode = !effectiveLocked;
 
   const activeOutlineEditorRef = useRef<RichEditorHandle | null>(null);
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const [toolbarCollapsed, setToolbarCollapsed] = useState(false);
   const [expandSignal, setExpandSignal] = useState(0);
   const [collapseSignal, setCollapseSignal] = useState(0);
 
@@ -289,12 +292,22 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Global Ctrl/Cmd + L shortcut to toggle editor lock
+  // Scroll reader smoothly to top when switching chapters or books
+  useEffect(() => {
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [book.id, activeChapter?.id]);
+
+  // Global Ctrl/Cmd + L (lock) and Ctrl/Cmd + / (collapse toolbar) shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
         e.preventDefault();
         onUpdateSettings({ editorLocked: !settings.editorLocked });
+      } else if ((e.ctrlKey || e.metaKey) && e.key === '/') {
+        e.preventDefault();
+        setToolbarCollapsed((v) => !v);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1263,30 +1276,122 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     );
 
     if (editMode) {
+      const chunks = splitMarkdownNoteWithTables(draftNoteMd);
+      const hasTables = chunks.some((c) => c.kind === 'table');
+
+      if (!hasTables) {
+        return (
+          <div>
+            {singleNoteToolbar}
+            <OutlineTreeBlock
+              items={editableOutlineNodes}
+              rootTitle={activeChapter?.title ?? book.title}
+              editable
+              hideUtilityBar
+              expandSignal={expandSignal}
+              collapseSignal={collapseSignal}
+              onActiveEditorChange={(ed) => {
+                if (ed) activeOutlineEditorRef.current = ed;
+              }}
+              onChangeItems={handleUpdateOutlineNotes}
+              onOpenMindMap={() => setNoteViewStyle('mindmap')}
+              renderText={(nodeId, text) => {
+                const entry = parsedNoteMap.get(nodeId);
+                return entry ? renderNoteSpans(entry) : renderRichInlineTokens(text, nodeId, richInlineOpts);
+              }}
+              onMouseUpText={(nodeId, text) => {
+                const entry = parsedNoteMap.get(nodeId);
+                handleParagraphMouseUp(nodeId, entry ? entry.cleanText : text);
+              }}
+            />
+          </div>
+        );
+      }
+
+      const serializeChunks = (nextChunks: typeof chunks) =>
+        nextChunks
+          .map((c) => {
+            if (c.kind === 'outline') return c.markdown;
+            const head = `| ${c.headers.join(' | ')} |`;
+            const sep = `| ${c.headers.map(() => '---').join(' | ')} |`;
+            const body = c.rows.map((r) => `| ${r.join(' | ')} |`);
+            return [head, sep, ...body].join('\n');
+          })
+          .join('\n\n');
+
       return (
-        <div>
+        <div className="space-y-4">
           {singleNoteToolbar}
-          <OutlineTreeBlock
-            items={editableOutlineNodes}
-            rootTitle={activeChapter?.title ?? book.title}
-            editable
-            hideUtilityBar
-            expandSignal={expandSignal}
-            collapseSignal={collapseSignal}
-            onActiveEditorChange={(ed) => {
-              if (ed) activeOutlineEditorRef.current = ed;
-            }}
-            onChangeItems={handleUpdateOutlineNotes}
-            onOpenMindMap={() => setNoteViewStyle('mindmap')}
-            renderText={(nodeId, text) => {
-              const entry = parsedNoteMap.get(nodeId);
-              return entry ? renderNoteSpans(entry) : renderRichInlineTokens(text, nodeId, richInlineOpts);
-            }}
-            onMouseUpText={(nodeId, text) => {
-              const entry = parsedNoteMap.get(nodeId);
-              handleParagraphMouseUp(nodeId, entry ? entry.cleanText : text);
-            }}
-          />
+          {chunks.map((chunk, ci) => {
+            if (chunk.kind === 'table') {
+              return (
+                <div key={`ntbl-${ci}`} className="overflow-x-auto my-3" onClick={(e) => e.stopPropagation()}>
+                  <table
+                    className="w-full border-collapse"
+                    style={{
+                      fontSize: '14px',
+                      borderTop: '1px solid var(--ink-tertiary)',
+                      borderBottom: '1px solid var(--ink-tertiary)',
+                    }}
+                  >
+                    <thead>
+                      <tr>
+                        {chunk.headers.map((h, hi) => (
+                          <th
+                            key={hi}
+                            className="px-3 py-2 text-left font-semibold whitespace-nowrap"
+                            style={{ borderBottom: '0.5px solid var(--hairline)', color: 'var(--ink-primary)' }}
+                          >
+                            {renderRichInlineTokens(h, `ntbl-${ci}-h-${hi}`, richInlineOpts)}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {chunk.rows.map((row, ri) => (
+                        <tr key={ri} style={{ borderTop: ri === 0 ? 'none' : '0.5px solid var(--hairline)' }}>
+                          {row.map((cell, cli) => (
+                            <td key={cli} className="px-3 py-2" style={{ color: 'var(--ink-primary)' }}>
+                              {renderRichInlineTokens(cell, `ntbl-${ci}-r-${ri}-${cli}`, richInlineOpts)}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            }
+
+            const chunkNodes = extractEditableOutlineFromMarkdown(chunk.markdown, `${activeChapter?.id ?? ''}-c${ci}`);
+            return (
+              <OutlineTreeBlock
+                key={`nout-${ci}`}
+                items={chunkNodes}
+                rootTitle={activeChapter?.title ?? book.title}
+                editable
+                hideUtilityBar
+                expandSignal={expandSignal}
+                collapseSignal={collapseSignal}
+                onActiveEditorChange={(ed) => {
+                  if (ed) activeOutlineEditorRef.current = ed;
+                }}
+                onChangeItems={(nextNodes) => {
+                  if (!activeChapter) return;
+                  const nextMdChunk = serializeOutlineToMarkdown(nextNodes, '');
+                  const updated = chunks.map((c, idx) =>
+                    idx === ci ? { kind: 'outline' as const, markdown: nextMdChunk } : c
+                  );
+                  const fullMd = serializeChunks(updated);
+                  setDraftNoteMd(fullMd);
+                  scheduleChapterSave({ structuredNoteMd: fullMd });
+                }}
+                onOpenMindMap={() => setNoteViewStyle('mindmap')}
+                renderText={(nodeId, text) => renderRichInlineTokens(text, nodeId, richInlineOpts)}
+                onMouseUpText={(nodeId, text) => handleParagraphMouseUp(nodeId, text)}
+              />
+            );
+          })}
         </div>
       );
     }
@@ -1391,17 +1496,31 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
   return (
     <div
-      className={`min-h-screen relative ${isClosing ? 'animate-book-close' : 'animate-book-open'}`}
+      className={`h-[100dvh] w-full flex overflow-hidden relative ${isClosing ? 'animate-book-close' : 'animate-book-open'}`}
       style={{ background: 'var(--bg-canvas)' }}
     >
-      {/* Floating top reader bar (solid warm paper per Option C) */}
+      {/* Same-level left Knowledge Sidebar (pushes the reader column smoothly) */}
+      <KnowledgeSidebar
+        open={sidebarOpen}
+        books={libraryBooks}
+        allChapters={libraryChapters}
+        activeBookId={book.id}
+        activeChapterId={activeChapter?.id}
+        onClose={() => setSidebarOpen(false)}
+        onSelectChapter={(chId) => handleSelectChapter(chId)}
+        onJumpToBook={onJumpToBook}
+      />
+
+      {/* Right reader column: header/toolbar + scrollable main + pinned bottom pill */}
+      <div className="flex-1 min-w-0 h-full flex flex-col relative overflow-hidden">
+      {/* Pinned top reader bar & collapsible formatting toolbar */}
       <header
-        className={`fixed top-0 inset-x-0 z-30 flex flex-col px-4 pt-safe pb-2 transition-transform duration-250 ${
-          chromeVisible ? 'translate-y-0' : '-translate-y-full'
+        className={`shrink-0 z-20 flex flex-col px-4 pt-safe pb-2 transition-all duration-250 ${
+          chromeVisible ? 'opacity-100' : 'h-0 py-0 overflow-hidden opacity-0 border-0'
         }`}
         style={{
           background: 'var(--bg-canvas)',
-          borderBottom: '1px solid var(--hairline)',
+          borderBottom: chromeVisible ? '1px solid var(--hairline)' : 'none',
         }}
       >
         <div className="flex items-center justify-between gap-2 pb-1.5">
@@ -1440,6 +1559,18 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         />
 
         <div className="flex items-center gap-1 shrink-0">
+          {editMode && noteViewStyle !== 'mindmap' && (
+            <button
+              type="button"
+              onClick={() => setToolbarCollapsed((v) => !v)}
+              aria-label={toolbarCollapsed ? '展开工具栏' : '收起工具栏'}
+              title={toolbarCollapsed ? '展开格式工具栏 (Ctrl+/)' : '收起格式工具栏 (Ctrl+/)'}
+              className="w-8 h-8 rounded-full flex items-center justify-center border-0 bg-transparent cursor-pointer"
+              style={{ color: toolbarCollapsed ? 'var(--ink-tertiary)' : 'var(--accent)' }}
+            >
+              {toolbarCollapsed ? <CaretDown size={16} /> : <CaretUp size={16} />}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onUpdateSettings({ editorLocked: !isLockedSetting })}
@@ -1483,29 +1614,34 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         </div>
         </div>
         <FormattingToolbar
-          visible={editMode && noteViewStyle !== 'mindmap'}
+          visible={editMode && !toolbarCollapsed && noteViewStyle !== 'mindmap'}
           onAction={handleFormatAction}
         />
       </header>
 
-      {/* Main distraction-free reading surface (STRICT: font-size has zero transition) */}
+      {/* Main distraction-free scrollable reading surface (STRICT: font-size has zero transition) */}
       <main
+        ref={mainScrollRef}
         onClick={() => {
           const sel = window.getSelection()?.toString().trim();
           if (!sel) setChromeVisible((v) => !v);
         }}
-        className={`reader-prose mx-auto px-6 ${editMode && noteViewStyle !== 'mindmap' ? 'pt-40' : 'pt-20'} pb-36 ${
-          viewMode === 'split' || noteViewStyle === 'mindmap' ? 'max-w-[1160px]' : 'max-w-[700px]'
-        } ${settings.readerFontFamily === 'serif' ? 'font-serif-editorial' : ''}`}
+        className={`reader-prose flex-1 w-full overflow-y-auto px-6 pt-5 pb-32 ${
+          settings.readerFontFamily === 'serif' ? 'font-serif-editorial' : ''
+        }`}
         style={{
           fontSize: `${settings.readerFontSize}px`,
           color: 'var(--ink-primary)',
-          transition: 'padding-top 300ms var(--ease-damped)',
         }}
       >
+        <div
+          className={`mx-auto ${
+            viewMode === 'split' || noteViewStyle === 'mindmap' ? 'max-w-[1160px]' : 'max-w-[700px]'
+          }`}
+        >
         {activeChapter && (
           <div
-            key={`${activeChapter.id}-${viewMode}`}
+            key={`${book.id}-${activeChapter.id}-${viewMode}`}
             className={`${paneDir === 'right' ? 'animate-pane-slide-right' : 'animate-pane-slide-left'} ${
               viewMode === 'split' ? 'grid grid-cols-1 lg:grid-cols-2 gap-10' : ''
             }`}
@@ -1567,12 +1703,13 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             )}
           </div>
         )}
+        </div>
       </main>
 
       {/* Text selection floating highlight toolbar */}
       {pendingSelection && activeChapter && (
         <div
-          className="liquid-glass animate-pop-in fixed left-1/2 -translate-x-1/2 bottom-24 z-40 flex items-center gap-1 p-1.5 rounded-full"
+          className="liquid-glass animate-pop-in absolute left-1/2 -translate-x-1/2 bottom-24 z-40 flex items-center gap-1 p-1.5 rounded-full"
           style={{ fontFamily: 'var(--font-sans)' }}
         >
           <button
@@ -1614,9 +1751,9 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         </div>
       )}
 
-      {/* Floating bottom reader control pill */}
+      {/* Pinned bottom reader control pill (stays docked to right column viewport bottom) */}
       <div
-        className={`fixed inset-x-0 bottom-0 z-30 flex items-center justify-center px-4 pb-safe pointer-events-none transition-transform duration-250 ${
+        className={`absolute inset-x-0 bottom-0 z-20 flex items-center justify-center px-4 pb-safe pointer-events-none transition-transform duration-250 ${
           chromeVisible ? 'translate-y-0' : 'translate-y-24'
         }`}
         style={{ paddingBottom: 'max(18px, env(safe-area-inset-bottom))' }}
@@ -2211,17 +2348,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         </div>
       </BottomSheet>
 
-      <KnowledgeSidebar
-        open={sidebarOpen}
-        books={libraryBooks}
-        allChapters={libraryChapters}
-        activeBookId={book.id}
-        activeChapterId={activeChapter?.id}
-        onClose={() => setSidebarOpen(false)}
-        onSelectChapter={(chId) => handleSelectChapter(chId)}
-        onJumpToBook={onJumpToBook}
-      />
-
       {wikiToast && (
         <div
           className="fixed left-1/2 -translate-x-1/2 bottom-20 z-50 px-4 py-2 rounded-full animate-pop-in pointer-events-none"
@@ -2243,6 +2369,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         blobId={book.sourceBlobIds[0]}
         initialPage={activeChapter?.pdfPageRange?.[0] ?? 1}
       />
+      </div>
     </div>
   );
 };

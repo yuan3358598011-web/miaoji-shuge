@@ -12,6 +12,7 @@ import {
   outdentOutlineNode,
   parseStructuredNoteToSegments,
   serializeOutlineToMarkdown,
+  splitMarkdownNoteWithTables,
   updateOutlineNodeNote,
 } from '../connectors/outlineTree';
 import { parseEpubBuffer, parsePptxBuffer } from '../parsers/documentParser';
@@ -369,5 +370,28 @@ $$
 
     const hl = wrapSelectionWithFormat('荧光标记', 0, 4, getFormatWrapper({ type: 'highlight' }));
     expect(hl.nextText).toBe('==荧光标记==');
+  });
+
+  it('splits both plain and bullet-prefixed AI markdown tables into table chunks', () => {
+    const md = [
+      '- 专业与制度',
+      '- | 服务类型 | 要点 |',
+      '- | --- | --- |',
+      '- | 商业服务 | 营利性服务 |',
+      '- | 非营利服务 | 不以营利为目的 |',
+      '- 二、社会工作的性质',
+    ].join('\n');
+    const chunks = splitMarkdownNoteWithTables(md);
+    expect(chunks.length).toBe(3);
+    expect(chunks[0].kind).toBe('outline');
+    expect(chunks[1].kind).toBe('table');
+    if (chunks[1].kind === 'table') {
+      expect(chunks[1].headers).toEqual(['服务类型', '要点']);
+      expect(chunks[1].rows).toEqual([
+        ['商业服务', '营利性服务'],
+        ['非营利服务', '不以营利为目的'],
+      ]);
+    }
+    expect(chunks[2].kind).toBe('outline');
   });
 });
