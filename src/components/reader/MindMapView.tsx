@@ -366,6 +366,8 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       <svg
         width="100%"
         height="100%"
+        role="img"
+        aria-label={`${rootTitle} 思维导图`}
         className="block"
         style={{ touchAction: 'none' }}
       >

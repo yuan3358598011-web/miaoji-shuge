@@ -395,7 +395,7 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
                 style={{ borderTop: '0.5px solid var(--hairline)', fontSize: '15px', color: 'var(--ink-primary)' }}
               >
                 <DownloadSimple size={20} style={{ color: 'var(--ink-secondary)' }} />
-                <span>导出为 Obsidian Markdown（保留高亮与闪卡）</span>
+                <span className="whitespace-nowrap">导出为 Obsidian Markdown</span>
               </button>
 
               <button

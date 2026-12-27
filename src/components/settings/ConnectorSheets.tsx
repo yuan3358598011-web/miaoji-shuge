@@ -286,7 +286,7 @@ export const ObsidianConnectorSheet: React.FC<ObsidianConnectorSheetProps> = ({
           }}
         >
           <UploadSimple size={18} weight="regular" />
-          <span>导入 Obsidian Markdown (.md)</span>
+          <span className="whitespace-nowrap">导入 Obsidian 笔记</span>
         </button>
 
         {books.length > 0 && (

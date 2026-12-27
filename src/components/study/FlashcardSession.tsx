@@ -367,7 +367,7 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
                   </div>
                   <span className="text-center" style={{ fontSize: '13px', color: 'var(--ink-tertiary)' }}>
                     <span className="sm:hidden">选择下方记忆掌握度</span>
-                    <span className="hidden sm:inline">按 1–4、A/S/D/F 或方向键评分，Enter 默认记住</span>
+                    <span className="hidden sm:inline">按 1 至 4、A/S/D/F 或方向键评分，Enter 默认记住</span>
                   </span>
                 </div>
               </div>

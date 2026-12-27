@@ -109,6 +109,8 @@ export const PdfPageSheet: React.FC<PdfPageSheetProps> = ({
         <div className="flex justify-center">
           <canvas
             ref={canvasRef}
+            role="img"
+            aria-label="PDF 原页预览"
             className="max-w-full h-auto rounded-lg"
             style={{ border: '0.5px solid var(--hairline)' }}
           />

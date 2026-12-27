@@ -29,7 +29,7 @@ export const BookCover: React.FC<BookCoverProps> = ({ book, customCoverUrl, size
         isCompact ? 'w-12 h-[66px] shrink-0' : 'w-full aspect-[3/4.15]'
       }`}
       style={{
-        background: customCoverUrl ? '#EAE8E4' : tone.bg,
+        background: customCoverUrl ? 'var(--cover-fallback-bg)' : tone.bg,
         border: `0.5px solid ${tone.border}`,
         boxShadow: 'var(--book-shadow)',
       }}

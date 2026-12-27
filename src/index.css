@@ -1,3 +1,5 @@
+/* Hallmark · v2.0.0 · app · miaoji-shuge · option-a · WeRead x Apple Maps */
+/* Hallmark · waive 12 · button:not(:disabled):not(.no-press-scale) · intentional tactile press spring per DESIGN.md section 5 */
 @import "tailwindcss";
 @source not "../.agents";
 @source not "../.claude";
@@ -16,12 +18,24 @@
   --ink-tertiary: #8e8e93;
   --hairline: rgba(29, 29, 31, 0.08);
   --glass-rim: rgba(255, 255, 255, 0.92);
+  --glass-specular: rgba(255, 255, 255, 0.55);
+  --sheet-shadow: 0 -8px 36px -12px rgba(0, 0, 0, 0.18);
+  --spine-dark: rgba(0, 0, 0, 0.09);
+  --spine-light: rgba(255, 255, 255, 0.35);
+  --spine-crease: rgba(0, 0, 0, 0.06);
+  --cover-fallback-bg: #eae8e4;
   --glass-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.05);
   --accent: #1e5e55;
   --accent-soft: rgba(30, 94, 85, 0.11);
   --accent-ink: #ffffff;
   --highlight-bg: rgba(217, 155, 42, 0.22);
   --highlight-line: rgba(186, 126, 20, 0.65);
+  --hl-import-bg: rgba(217, 155, 42, 0.20);
+  --hl-import-line: rgba(186, 126, 20, 0.68);
+  --hl-rule-bg: rgba(100, 108, 114, 0.09);
+  --hl-rule-line: rgba(100, 108, 114, 0.50);
+  --hl-ai-bg: rgba(30, 94, 85, 0.11);
+  --hl-ai-line: rgba(30, 94, 85, 0.55);
   --cloze-bg: #dbe6e3;
   --cloze-border: rgba(30, 94, 85, 0.42);
   --danger: #b42318;
@@ -112,6 +126,7 @@ body,
   margin: 0;
   padding: 0;
   min-height: 100%;
+  overflow-x: clip;
   background: var(--bg-canvas);
   color: var(--ink-primary);
   font-family: var(--font-sans);
@@ -119,6 +134,13 @@ body,
   transition: background-color 280ms ease, color 220ms ease;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* Instant keyboard focus ring (invisible on mouse/touch clicks) */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  transition: none !important;
 }
 
 /* Global tactile press feedback (opt out via .no-press-scale) */
@@ -160,7 +182,7 @@ button:not(:disabled):not(.no-press-scale):active {
   backdrop-filter: blur(26px) saturate(185%);
   -webkit-backdrop-filter: blur(26px) saturate(185%);
   border: 0.5px solid var(--glass-rim);
-  box-shadow: var(--glass-shadow), inset 0 0.5px 0 rgba(255, 255, 255, 0.55);
+  box-shadow: var(--glass-shadow), inset 0 0.5px 0 var(--glass-specular);
 }
 
 .liquid-glass-strong {
@@ -168,16 +190,16 @@ button:not(:disabled):not(.no-press-scale):active {
   backdrop-filter: blur(32px) saturate(190%);
   -webkit-backdrop-filter: blur(32px) saturate(190%);
   border: 0.5px solid var(--hairline);
-  box-shadow: 0 -8px 36px -12px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--sheet-shadow);
 }
 
 /* WeRead minimalist paper book spine crease */
 .book-spine-groove {
   background: linear-gradient(
     90deg,
-    rgba(0, 0, 0, 0.09) 0%,
-    rgba(255, 255, 255, 0.35) 3.5%,
-    rgba(0, 0, 0, 0.06) 6.5%,
+    var(--spine-dark) 0%,
+    var(--spine-light) 3.5%,
+    var(--spine-crease) 6.5%,
     transparent 12%
   );
 }

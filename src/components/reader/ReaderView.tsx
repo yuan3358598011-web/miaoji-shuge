@@ -128,7 +128,7 @@ const EmbeddedImageBlock: React.FC<{ blobId: string; alt?: string; reciteMode: b
         <img
           src={url}
           alt={alt ?? '教材插图'}
-          className="max-w-full mx-auto rounded-xl block transition-all duration-200"
+          className="max-w-full mx-auto rounded-xl block transition-[filter,opacity] duration-200"
           style={{ filter: shouldHide ? 'blur(22px)' : 'none' }}
         />
         {shouldHide && (
