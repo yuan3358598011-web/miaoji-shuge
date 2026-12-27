@@ -212,7 +212,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const effectiveLocked = reciteMode || isLockedSetting;
   const editMode = !effectiveLocked;
 
-  const [editorFocused, setEditorFocused] = useState(Boolean(initialEditMode));
   const activeOutlineEditorRef = useRef<ActiveOutlineEditorRef | null>(null);
   const [expandSignal, setExpandSignal] = useState(0);
   const [collapseSignal, setCollapseSignal] = useState(0);
@@ -859,7 +858,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           collapseSignal={collapseSignal}
           onActiveEditorChange={(ed) => {
             activeOutlineEditorRef.current = ed;
-            setEditorFocused(Boolean(ed));
           }}
           onChangeItems={(nextItems) => {
             handleUpdateBlock(blk.id, (b) => (b.type === 'outline' ? { ...b, items: nextItems } : b));
@@ -882,61 +880,149 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     }
     if (blk.type === 'table') {
       return (
-        <div key={blk.id} className="my-6 overflow-x-auto">
-          <table
-            className="w-full border-collapse"
-            style={{
-              fontSize: '14px',
-              borderTop: '1px solid var(--ink-tertiary)',
-              borderBottom: '1px solid var(--ink-tertiary)',
-            }}
-          >
-            <thead>
-              <tr>
-                {blk.headers.map((h, idx) => (
-                  <th
-                    key={idx}
-                    className="px-3 py-2.5 text-left font-semibold whitespace-nowrap"
-                    style={{ borderBottom: '0.5px solid var(--hairline)', color: 'var(--ink-primary)' }}
-                  >
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {blk.rows.map((row, ri) => (
-                <tr key={ri} style={{ borderTop: ri === 0 ? 'none' : '0.5px solid var(--hairline)' }}>
-                  {row.map((cell, ci) => {
-                    const key = `${blk.id}:${ri}:${ci}`;
-                    const cellMasked = reciteMode && !maskedCells.has(key);
-                    return (
-                      <td
-                        key={ci}
-                        onClick={(e) => {
-                          if (!reciteMode) return;
-                          e.stopPropagation();
-                          setMaskedCells((prev) => {
-                            const next = new Set(prev);
-                            if (next.has(key)) next.delete(key);
-                            else next.add(key);
-                            return next;
-                          });
-                        }}
-                        className={`px-3 py-2.5 transition-colors duration-180 ${reciteMode ? 'cursor-pointer' : ''}`}
-                        style={{
-                          color: cellMasked ? 'transparent' : 'var(--ink-primary)',
-                          background: cellMasked ? 'var(--cloze-bg)' : 'transparent',
-                        }}
-                      >
-                        {cell}
-                      </td>
-                    );
-                  })}
+        <div key={blk.id} className="my-6" onClick={(e) => e.stopPropagation()}>
+          <div className="overflow-x-auto">
+            <table
+              className="w-full border-collapse"
+              style={{
+                fontSize: '14px',
+                borderTop: '1px solid var(--ink-tertiary)',
+                borderBottom: '1px solid var(--ink-tertiary)',
+              }}
+            >
+              <thead>
+                <tr>
+                  {blk.headers.map((h, ci) => (
+                    <th
+                      key={ci}
+                      className="px-3 py-2 text-left font-semibold whitespace-nowrap"
+                      style={{ borderBottom: '0.5px solid var(--hairline)', color: 'var(--ink-primary)' }}
+                    >
+                      {editMode ? (
+                        <input
+                          type="text"
+                          value={h}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            handleUpdateBlock(blk.id, (b) =>
+                              b.type === 'table'
+                                ? { ...b, headers: b.headers.map((old, i) => (i === ci ? val : old)) }
+                                : b
+                            );
+                          }}
+                          className="w-full min-w-[64px] bg-transparent border-0 outline-none font-semibold p-0"
+                          style={{ color: 'var(--ink-primary)', fontSize: '14px', fontFamily: 'inherit' }}
+                        />
+                      ) : (
+                        h
+                      )}
+                    </th>
+                  ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {blk.rows.map((row, ri) => (
+                  <tr key={ri} style={{ borderTop: ri === 0 ? 'none' : '0.5px solid var(--hairline)' }}>
+                    {row.map((cell, ci) => {
+                      const key = `${blk.id}:${ri}:${ci}`;
+                      const cellMasked = reciteMode && !maskedCells.has(key);
+                      return (
+                        <td
+                          key={ci}
+                          onClick={(e) => {
+                            if (!reciteMode) return;
+                            e.stopPropagation();
+                            setMaskedCells((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(key)) next.delete(key);
+                              else next.add(key);
+                              return next;
+                            });
+                          }}
+                          className={`px-3 py-2 transition-colors duration-180 ${reciteMode ? 'cursor-pointer' : ''}`}
+                          style={{
+                            color: cellMasked ? 'transparent' : 'var(--ink-primary)',
+                            background: cellMasked ? 'var(--cloze-bg)' : 'transparent',
+                          }}
+                        >
+                          {editMode ? (
+                            <input
+                              type="text"
+                              value={cell}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                handleUpdateBlock(blk.id, (b) =>
+                                  b.type === 'table'
+                                    ? {
+                                        ...b,
+                                        rows: b.rows.map((r, rIdx) =>
+                                          rIdx === ri ? r.map((c, cIdx) => (cIdx === ci ? val : c)) : r
+                                        ),
+                                      }
+                                    : b
+                                );
+                              }}
+                              className="w-full min-w-[64px] bg-transparent border-0 outline-none p-0"
+                              style={{ color: 'var(--ink-primary)', fontSize: '14px', fontFamily: 'inherit' }}
+                            />
+                          ) : (
+                            cell
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {editMode && (
+            <div className="flex items-center gap-3 mt-1.5" style={{ fontSize: '13px', color: 'var(--ink-tertiary)' }}>
+              <button
+                type="button"
+                onClick={() =>
+                  handleUpdateBlock(blk.id, (b) =>
+                    b.type === 'table'
+                      ? { ...b, rows: [...b.rows, b.headers.map(() => '')] }
+                      : b
+                  )
+                }
+                className="inline-flex items-center gap-0.5 bg-transparent border-0 cursor-pointer p-0"
+                style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}
+              >
+                <Plus size={12} />
+                <span>行</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  handleUpdateBlock(blk.id, (b) =>
+                    b.type === 'table'
+                      ? {
+                          ...b,
+                          headers: [...b.headers, `列 ${b.headers.length + 1}`],
+                          rows: b.rows.map((r) => [...r, '']),
+                        }
+                      : b
+                  )
+                }
+                className="inline-flex items-center gap-0.5 bg-transparent border-0 cursor-pointer p-0"
+                style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}
+              >
+                <Plus size={12} />
+                <span>列</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDeleteBlock(blk.id)}
+                className="inline-flex items-center gap-0.5 bg-transparent border-0 cursor-pointer p-0 ml-auto"
+                style={{ fontSize: '13px', color: 'var(--danger)' }}
+              >
+                <Trash size={12} />
+                <span>删除表格</span>
+              </button>
+            </div>
+          )}
         </div>
       );
     }
@@ -1079,7 +1165,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             collapseSignal={collapseSignal}
             onActiveEditorChange={(ed) => {
               activeOutlineEditorRef.current = ed;
-              setEditorFocused(Boolean(ed));
             }}
             onChangeItems={handleUpdateOutlineNotes}
             onOpenMindMap={() => setNoteViewStyle('mindmap')}
@@ -1201,7 +1286,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     >
       {/* Floating top reader bar (solid warm paper per Option C) */}
       <header
-        className={`fixed top-0 inset-x-0 z-30 flex items-center justify-between gap-2 px-4 pt-safe pb-2.5 transition-transform duration-250 ${
+        className={`fixed top-0 inset-x-0 z-30 flex flex-col px-4 pt-safe pb-2 transition-transform duration-250 ${
           chromeVisible ? 'translate-y-0' : '-translate-y-full'
         }`}
         style={{
@@ -1209,6 +1294,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           borderBottom: '1px solid var(--hairline)',
         }}
       >
+        <div className="flex items-center justify-between gap-2 pb-1.5">
         <button
           type="button"
           onClick={handleCloseReader}
@@ -1303,6 +1389,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             <List size={20} />
           </button>
         </div>
+        </div>
+        <FormattingToolbar
+          visible={editMode && noteViewStyle !== 'mindmap'}
+          onAction={handleFormatAction}
+        />
       </header>
 
       {/* Main distraction-free reading surface (STRICT: font-size has zero transition) */}
@@ -1311,7 +1402,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           const sel = window.getSelection()?.toString().trim();
           if (!sel) setChromeVisible((v) => !v);
         }}
-        className={`reader-prose mx-auto px-6 pt-20 pb-36 ${
+        className={`reader-prose mx-auto px-6 ${editMode && noteViewStyle !== 'mindmap' ? 'pt-32' : 'pt-20'} pb-36 ${
           viewMode === 'split' || noteViewStyle === 'mindmap' ? 'max-w-[1160px]' : 'max-w-[700px]'
         } ${settings.readerFontFamily === 'serif' ? 'font-serif-editorial' : ''}`}
         style={{ fontSize: `${settings.readerFontSize}px`, color: 'var(--ink-primary)', transition: 'none' }}
@@ -1382,13 +1473,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         )}
       </main>
 
-      {/* Single-row inline formatting toolbar when unlocked & editing */}
-      <FormattingToolbar
-        visible={editMode && editorFocused && noteViewStyle !== 'mindmap' && !pendingSelection}
-        onAction={handleFormatAction}
-        onClose={() => setEditorFocused(false)}
-      />
-
       {/* Text selection floating highlight toolbar */}
       {pendingSelection && activeChapter && (
         <div
@@ -1451,7 +1535,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               setReciteMode((m) => !m);
               setRevealedIds(new Set());
               setMaskedCells(new Set());
-              setEditorFocused(false);
             }}
             className="flex items-center gap-1.5 px-4 h-10 rounded-full border-0 cursor-pointer font-medium"
             style={{

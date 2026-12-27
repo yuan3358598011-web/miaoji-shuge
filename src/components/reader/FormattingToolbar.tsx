@@ -46,15 +46,18 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
 
   return (
     <div
-      className="fixed left-1/2 -translate-x-1/2 bottom-20 z-40 flex flex-col items-center gap-2 max-w-[96vw]"
-      style={{ fontFamily: 'var(--font-sans)' }}
+      className="w-full flex flex-col items-center gap-1.5 pt-2"
+      style={{
+        fontFamily: 'var(--font-sans)',
+        borderTop: '0.5px solid var(--hairline)',
+      }}
       onMouseDown={(e) => e.preventDefault()}
     >
       {tableMenuOpen && (
         <div
-          className="flex items-center gap-3 px-3.5 py-2 rounded-full"
+          className="flex items-center gap-3 px-3.5 py-1.5 rounded-full"
           style={{
-            background: 'var(--bg-surface)',
+            background: 'var(--bg-subtle)',
             border: '1px solid var(--hairline)',
             fontSize: '13px',
             color: 'var(--ink-primary)',
@@ -67,7 +70,7 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
             type="button"
             onClick={() => setTableRows((r) => Math.min(10, r + 1))}
             className="inline-flex items-center gap-0.5 h-7 px-2 rounded-full border-0 cursor-pointer"
-            style={{ background: 'var(--bg-subtle)', color: 'var(--ink-primary)', fontSize: '13px' }}
+            style={{ background: 'var(--bg-surface)', color: 'var(--ink-primary)', fontSize: '13px' }}
           >
             <Plus size={12} />
             <span>行</span>
@@ -76,7 +79,7 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
             type="button"
             onClick={() => setTableCols((c) => Math.min(8, c + 1))}
             className="inline-flex items-center gap-0.5 h-7 px-2 rounded-full border-0 cursor-pointer"
-            style={{ background: 'var(--bg-subtle)', color: 'var(--ink-primary)', fontSize: '13px' }}
+            style={{ background: 'var(--bg-surface)', color: 'var(--ink-primary)', fontSize: '13px' }}
           >
             <Plus size={12} />
             <span>列</span>
@@ -96,11 +99,8 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
       )}
 
       <div
-        className="flex items-center gap-0.5 px-2 h-11 rounded-full overflow-x-auto no-scrollbar max-w-full"
-        style={{
-          background: 'var(--bg-surface)',
-          border: '1px solid var(--hairline)',
-        }}
+        className="flex items-center gap-0.5 px-1 h-9 overflow-x-auto no-scrollbar max-w-full"
+        style={{ background: 'transparent' }}
       >
         <button
           type="button"
