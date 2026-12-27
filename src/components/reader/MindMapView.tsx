@@ -202,8 +202,6 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     return ids;
   });
   const [selectedId, setSelectedId] = useState<string | null>(items[0]?.id ?? null);
-  const [flashingId, setFlashingId] = useState<string | null>(null);
-  const [flashTick, setFlashTick] = useState(0);
   const [revealedIds, setRevealedIds] = useState<Set<string>>(new Set());
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
@@ -257,10 +255,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rootTitle]);
 
-  const triggerFlash = (nodeId: string) => {
-    setFlashingId(nodeId);
-    setFlashTick((t) => t + 1);
-  };
+  const triggerFlash = (_nodeId: string) => {};
 
   const beginEdit = (nodeId: string) => {
     if (locked || reciteMode || nodeId === '__root__') return;
@@ -421,7 +416,6 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
           {layout.nodes.map((node) => {
             const isSelected = selectedId === node.id;
             const isEditing = editingId === node.id;
-            const isFlashing = flashingId === node.id;
             const nodeHls = highlightedByBlock.get(node.id) ?? [];
             const hasHl = nodeHls.length > 0;
             const isMasked = reciteMode && hasHl && !revealedIds.has(node.id);
@@ -429,7 +423,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
 
             return (
               <g
-                key={isFlashing ? `${node.id}-f-${flashTick}` : node.id}
+                key={node.id}
                 data-node="true"
                 transform={`translate(${node.x}, ${node.y})`}
                 onClick={(e) => {
@@ -457,7 +451,6 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                   width={node.width}
                   height={node.height}
                   rx={r}
-                  className={isFlashing ? 'animate-node-flash' : undefined}
                   fill={
                     node.isRoot
                       ? 'var(--accent)'

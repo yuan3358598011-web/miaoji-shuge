@@ -218,8 +218,6 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
   const [focusedRootId, setFocusedRootId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
-  const [flashingId, setFlashingId] = useState<string | null>(null);
-  const [flashTick, setFlashTick] = useState(0);
   const noteInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
@@ -237,10 +235,7 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
     }
   }, [editingNoteId]);
 
-  const triggerFlash = (id: string) => {
-    setFlashingId(id);
-    setFlashTick((t) => t + 1);
-  };
+  const triggerFlash = (_id: string) => {};
 
   const focusedLookup = useMemo(
     () => (focusedRootId ? findOutlineNode(items, focusedRootId) : null),
@@ -344,16 +339,10 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
     const isTopBranch = depth === 0 && hasChildren;
     const isEditing = editable && editingId === node.id;
     const isEditingNote = editable && editingNoteId === node.id;
-    const isFlashing = flashingId === node.id;
 
     return (
       <div key={node.id} className="select-text">
-        <div
-          key={isFlashing ? `${node.id}-f-${flashTick}` : node.id}
-          className={`group flex items-start gap-1.5 py-1 rounded-md ${
-            isFlashing ? 'animate-node-flash' : ''
-          }`}
-        >
+        <div className="group flex items-start gap-1.5 py-1 rounded-md">
           {hasChildren ? (
             <button
               type="button"
