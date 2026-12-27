@@ -132,7 +132,11 @@ export interface ParsedDocumentBundle {
  * Parse Mubu (幕布) OPML export preserving full nested outline hierarchy,
  * decoded `_mubu_text` rich highlights (yellow/red/purple/bold/inline styles), and `_mubu_note`.
  */
-export function parseMubuOpml(xmlText: string, fileName: string): ParsedDocumentBundle {
+export function parseMubuOpml(
+  xmlText: string,
+  fileName: string,
+  options?: { splitDepth?: 1 | 2 }
+): ParsedDocumentBundle {
   const doc = new DOMParser().parseFromString(xmlText, 'text/xml');
   const titleNode = doc.querySelector('head > title');
   const docTitle = titleNode?.textContent?.trim() || fileName.replace(/\.(opml|xml)$/i, '');
@@ -199,22 +203,41 @@ export function parseMubuOpml(xmlText: string, fileName: string): ParsedDocument
     };
   };
 
-  bodyOutlines.forEach((top, idx) => {
+  const chapterElements: Array<{ el: Element; prefix?: string }> = [];
+  if (options?.splitDepth === 2) {
+    for (const top of bodyOutlines) {
+      const topName = (top.getAttribute('text') ?? '').trim();
+      const subOutlines = Array.from(top.children).filter(
+        (c) => c.tagName.toLowerCase() === 'outline'
+      );
+      if (subOutlines.length > 0) {
+        subOutlines.forEach((sub) => chapterElements.push({ el: sub, prefix: topName }));
+      } else {
+        chapterElements.push({ el: top });
+      }
+    }
+  } else {
+    bodyOutlines.forEach((top) => chapterElements.push({ el: top }));
+  }
+
+  chapterElements.forEach(({ el: top, prefix }, idx) => {
     const chapterId = uid('ch');
     const rawHeading = (top.getAttribute('text') ?? `第 ${idx + 1} 节`).trim();
-    const { text: heading, spans: headingSpans } = parseMubuRichFragment(
+    const { text: parsedHeading, spans: headingSpans } = parseMubuRichFragment(
       top.getAttribute('_mubu_text') ?? '',
       rawHeading
     );
+    const heading = prefix ? `${prefix} · ${parsedHeading}` : parsedHeading;
     const headingBlockId = uid('blk');
     for (const sp of headingSpans) {
+      const offsetShift = prefix ? prefix.length + 3 : 0;
       highlights.push({
         id: uid('hl'),
         chapterId,
         blockId: headingBlockId,
         text: sp.text,
-        startOffset: sp.startOffset,
-        endOffset: sp.endOffset,
+        startOffset: sp.startOffset + offsetShift,
+        endOffset: sp.endOffset + offsetShift,
         source: 'import',
         createdAt: Date.now(),
       });

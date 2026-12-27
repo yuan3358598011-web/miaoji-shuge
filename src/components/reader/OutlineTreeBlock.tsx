@@ -22,12 +22,23 @@ import {
   updateOutlineNodeText,
 } from '../../core/connectors/outlineTree';
 
+export interface ActiveOutlineEditorRef {
+  nodeId: string;
+  textarea: HTMLTextAreaElement;
+  getText: () => string;
+  setText: (next: string, selStart?: number, selEnd?: number) => void;
+}
+
 interface OutlineTreeBlockProps {
   items: OutlineNode[];
   rootTitle?: string;
   editable?: boolean;
+  hideUtilityBar?: boolean;
+  expandSignal?: number;
+  collapseSignal?: number;
   onChangeItems?: (next: OutlineNode[]) => void;
   onOpenMindMap?: () => void;
+  onActiveEditorChange?: (editor: ActiveOutlineEditorRef | null) => void;
   renderText: (blockId: string, text: string) => React.ReactNode;
   onMouseUpText?: (blockId: string, text: string) => void;
 }
@@ -47,15 +58,156 @@ function collectCollapsibleIds(nodes: OutlineNode[], minDepth: number): Set<stri
 }
 
 /**
+ * Isolated IME-safe borderless inline editor row.
+ * Holds local draft text during typing/composition so parent tree never re-renders
+ * on every Delete or pinyin keystroke.
+ */
+const InlineNodeTextarea: React.FC<{
+  nodeId: string;
+  initialText: string;
+  isTopBranch: boolean;
+  onCommitText: (text: string) => void;
+  onStructuralKey: (e: React.KeyboardEvent<HTMLTextAreaElement>, currentText: string) => void;
+  onRegisterEditor?: (editor: ActiveOutlineEditorRef | null) => void;
+  onBlurRow: (finalText: string) => void;
+}> = ({
+  nodeId,
+  initialText,
+  isTopBranch,
+  onCommitText,
+  onStructuralKey,
+  onRegisterEditor,
+  onBlurRow,
+}) => {
+  const [draft, setDraft] = useState(initialText);
+  const elRef = useRef<HTMLTextAreaElement | null>(null);
+  const composingRef = useRef(false);
+  const flushTimerRef = useRef<number | null>(null);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+
+  const autoSize = (el: HTMLTextAreaElement) => {
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  };
+
+  useEffect(() => {
+    setDraft(initialText);
+  }, [nodeId, initialText]);
+
+  useEffect(() => {
+    const el = elRef.current;
+    if (!el) return;
+    el.focus();
+    const len = el.value.length;
+    el.setSelectionRange(len, len);
+    autoSize(el);
+
+    const api: ActiveOutlineEditorRef = {
+      nodeId,
+      textarea: el,
+      getText: () => draftRef.current,
+      setText: (next, selStart, selEnd) => {
+        draftRef.current = next;
+        setDraft(next);
+        onCommitText(next);
+        requestAnimationFrame(() => {
+          if (elRef.current) {
+            autoSize(elRef.current);
+            if (selStart !== undefined && selEnd !== undefined) {
+              elRef.current.focus();
+              elRef.current.setSelectionRange(selStart, selEnd);
+            }
+          }
+        });
+      },
+    };
+    onRegisterEditor?.(api);
+    return () => {
+      if (flushTimerRef.current) window.clearTimeout(flushTimerRef.current);
+      onRegisterEditor?.(null);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nodeId]);
+
+  const scheduleFlush = (val: string) => {
+    if (flushTimerRef.current) window.clearTimeout(flushTimerRef.current);
+    flushTimerRef.current = window.setTimeout(() => {
+      if (!composingRef.current) onCommitText(val);
+    }, 520);
+  };
+
+  return (
+    <textarea
+      ref={elRef}
+      value={draft}
+      rows={1}
+      placeholder="输入内容…"
+      onCompositionStart={() => {
+        composingRef.current = true;
+      }}
+      onCompositionEnd={(e) => {
+        composingRef.current = false;
+        const val = e.currentTarget.value;
+        draftRef.current = val;
+        setDraft(val);
+        scheduleFlush(val);
+      }}
+      onChange={(e) => {
+        const val = e.target.value;
+        draftRef.current = val;
+        setDraft(val);
+        autoSize(e.target);
+        if (!composingRef.current) {
+          scheduleFlush(val);
+        }
+      }}
+      onKeyDown={(e) => {
+        if (composingRef.current || e.nativeEvent.isComposing) return;
+        if (flushTimerRef.current) {
+          window.clearTimeout(flushTimerRef.current);
+          flushTimerRef.current = null;
+        }
+        onStructuralKey(e, draftRef.current);
+      }}
+      onBlur={() => {
+        if (flushTimerRef.current) {
+          window.clearTimeout(flushTimerRef.current);
+          flushTimerRef.current = null;
+        }
+        window.setTimeout(() => {
+          onBlurRow(draftRef.current);
+        }, 120);
+      }}
+      className={`w-full bg-transparent border-0 outline-none resize-none p-0 ${
+        isTopBranch ? 'font-semibold' : ''
+      }`}
+      style={{
+        lineHeight: 1.78,
+        color: 'var(--ink-primary)',
+        fontSize: 'inherit',
+        fontFamily: 'inherit',
+        boxShadow: 'none',
+      }}
+    />
+  );
+};
+
+/**
  * Mubu-style collapsible hierarchical outliner with vertical guide lines,
- * zoom/focus breadcrumb navigation, and full inline editing (Enter/Tab/Shift+Tab/Backspace).
+ * zoom/focus breadcrumb navigation, double-grey selection flash,
+ * and zero-lag IME-safe borderless inline editing.
  */
 export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
   items,
   rootTitle = '全部大纲',
   editable = false,
+  hideUtilityBar = false,
+  expandSignal = 0,
+  collapseSignal = 0,
   onChangeItems,
   onOpenMindMap,
+  onActiveEditorChange,
   renderText,
   onMouseUpText,
 }) => {
@@ -66,25 +218,29 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
   const [focusedRootId, setFocusedRootId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const [flashingId, setFlashingId] = useState<string | null>(null);
+  const [flashTick, setFlashTick] = useState(0);
   const noteInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
-    if (editingId && inputRef.current) {
-      const el = inputRef.current;
-      el.focus();
-      const len = el.value.length;
-      el.setSelectionRange(len, len);
-      el.style.height = 'auto';
-      el.style.height = `${el.scrollHeight}px`;
-    }
-  }, [editingId]);
+    if (expandSignal > 0) setCollapsedIds(new Set());
+  }, [expandSignal]);
+
+  useEffect(() => {
+    if (collapseSignal > 0) setCollapsedIds(collectCollapsibleIds(items, 2));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [collapseSignal]);
 
   useEffect(() => {
     if (editingNoteId && noteInputRef.current) {
       noteInputRef.current.focus();
     }
   }, [editingNoteId]);
+
+  const triggerFlash = (id: string) => {
+    setFlashingId(id);
+    setFlashTick((t) => t + 1);
+  };
 
   const focusedLookup = useMemo(
     () => (focusedRootId ? findOutlineNode(items, focusedRootId) : null),
@@ -112,21 +268,28 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
     onChangeItems?.(next);
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>, node: OutlineNode) => {
+  const handleStructuralKey = (
+    e: React.KeyboardEvent<HTMLTextAreaElement>,
+    node: OutlineNode,
+    currentText: string
+  ) => {
     if (!editable || !onChangeItems) return;
 
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      const { next, newId } = insertOutlineSiblingAfter(items, node.id, '');
+      const updated = currentText !== node.text ? updateOutlineNodeText(items, node.id, currentText) : items;
+      const { next, newId } = insertOutlineSiblingAfter(updated, node.id, '');
       commit(next);
       setEditingId(newId);
+      triggerFlash(newId);
       return;
     }
 
     if (e.key === 'Tab' && !e.shiftKey) {
       e.preventDefault();
-      const next = indentOutlineNode(items, node.id);
-      if (next !== items) {
+      const updated = currentText !== node.text ? updateOutlineNodeText(items, node.id, currentText) : items;
+      const next = indentOutlineNode(updated, node.id);
+      if (next !== updated) {
         commit(next);
         setEditingId(node.id);
       }
@@ -135,24 +298,29 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
 
     if (e.key === 'Tab' && e.shiftKey) {
       e.preventDefault();
-      const next = outdentOutlineNode(items, node.id);
-      if (next !== items) {
+      const updated = currentText !== node.text ? updateOutlineNodeText(items, node.id, currentText) : items;
+      const next = outdentOutlineNode(updated, node.id);
+      if (next !== updated) {
         commit(next);
         setEditingId(node.id);
       }
       return;
     }
 
-    if (e.key === 'Backspace' && node.text.length === 0 && node.children.length === 0) {
+    if (e.key === 'Backspace' && currentText.length === 0 && node.children.length === 0) {
       e.preventDefault();
       const { next, focusId } = deleteOutlineNode(items, node.id);
       commit(next);
       setEditingId(focusId);
+      if (focusId) triggerFlash(focusId);
       return;
     }
 
     if (e.key === 'Escape') {
       e.preventDefault();
+      if (currentText !== node.text) {
+        commit(updateOutlineNodeText(items, node.id, currentText));
+      }
       setEditingId(null);
     }
   };
@@ -176,10 +344,16 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
     const isTopBranch = depth === 0 && hasChildren;
     const isEditing = editable && editingId === node.id;
     const isEditingNote = editable && editingNoteId === node.id;
+    const isFlashing = flashingId === node.id;
 
     return (
       <div key={node.id} className="select-text">
-        <div className="group flex items-start gap-1.5 py-1">
+        <div
+          key={isFlashing ? `${node.id}-f-${flashTick}` : node.id}
+          className={`group flex items-start gap-1.5 py-1 rounded-md ${
+            isFlashing ? 'animate-node-flash' : ''
+          }`}
+        >
           {hasChildren ? (
             <button
               type="button"
@@ -198,7 +372,9 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
           ) : (
             <button
               type="button"
-              onClick={() => editable && setFocusedRootId(node.id)}
+              onClick={() => {
+                if (editable) setFocusedRootId(node.id);
+              }}
               title={editable ? '点击聚焦到此节点' : undefined}
               aria-label={editable ? '聚焦到此节点' : undefined}
               className="no-press-scale mt-[6px] w-5 h-5 flex items-center justify-center shrink-0 bg-transparent border-0 p-0 cursor-pointer"
@@ -212,32 +388,22 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
 
           <div className="flex-1 min-w-0">
             {isEditing ? (
-              <textarea
-                ref={inputRef}
-                value={node.text}
-                rows={1}
-                placeholder="输入要点（Enter 新增同级，Tab 缩进，Shift+Tab 反缩进）"
-                onChange={(e) => {
-                  const el = e.target;
-                  el.style.height = 'auto';
-                  el.style.height = `${el.scrollHeight}px`;
-                  commit(updateOutlineNodeText(items, node.id, el.value));
+              <InlineNodeTextarea
+                nodeId={node.id}
+                initialText={node.text}
+                isTopBranch={isTopBranch}
+                onCommitText={(val) => {
+                  if (val !== node.text) {
+                    commit(updateOutlineNodeText(items, node.id, val));
+                  }
                 }}
-                onKeyDown={(e) => handleKeyDown(e, node)}
-                onBlur={() => {
-                  // Delay slightly so row toolbar buttons can fire first
-                  window.setTimeout(() => {
-                    setEditingId((cur) => (cur === node.id ? null : cur));
-                  }, 140);
-                }}
-                className={`w-full bg-transparent border-0 outline-none resize-none p-0 ${
-                  isTopBranch ? 'font-semibold' : ''
-                }`}
-                style={{
-                  lineHeight: 1.78,
-                  color: 'var(--ink-primary)',
-                  fontSize: 'inherit',
-                  fontFamily: 'inherit',
+                onStructuralKey={(e, val) => handleStructuralKey(e, node, val)}
+                onRegisterEditor={onActiveEditorChange}
+                onBlurRow={(val) => {
+                  if (val !== node.text) {
+                    commit(updateOutlineNodeText(items, node.id, val));
+                  }
+                  setEditingId((cur) => (cur === node.id ? null : cur));
                 }}
               />
             ) : (
@@ -246,8 +412,9 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
                   if (!editable) return;
                   const sel = window.getSelection()?.toString().trim();
                   if (sel) return;
-                  if ((e.target as HTMLElement).closest('button')) return;
+                  if ((e.target as HTMLElement).closest('[role="button"], button')) return;
                   e.stopPropagation();
+                  triggerFlash(node.id);
                   setEditingId(node.id);
                 }}
                 onMouseUp={() => onMouseUpText?.(node.id, node.text)}
@@ -275,7 +442,6 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
               </div>
             )}
 
-            {/* Node note (`注：`) view or inline editor */}
             {isEditingNote ? (
               <textarea
                 ref={noteInputRef}
@@ -309,10 +475,9 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
               </div>
             ) : null}
 
-            {/* Subtle inline row actions visible on hover or when editing */}
             {editable && (isEditing || isEditingNote) && (
               <div
-                className="flex items-center gap-3 mt-1 pb-1"
+                className="flex items-center gap-3 mt-1 pb-0.5"
                 style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}
                 onMouseDown={(e) => e.preventDefault()}
               >
@@ -394,8 +559,7 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
   };
 
   return (
-    <div className="my-4" onClick={(e) => e.stopPropagation()}>
-      {/* Breadcrumb bar when zoomed into a sub-node (Mubu focus mode) */}
+    <div className={hideUtilityBar ? 'my-2' : 'my-4'} onClick={(e) => e.stopPropagation()}>
       {focusedLookup && (
         <div
           className="flex flex-wrap items-center gap-1.5 pb-2.5 mb-2.5"
@@ -436,46 +600,47 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
         </div>
       )}
 
-      {/* Calm utility strip */}
-      <div
-        className="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2"
-        style={{
-          borderBottom: '0.5px solid var(--hairline)',
-          fontSize: '13px',
-          color: 'var(--ink-secondary)',
-        }}
-      >
-        <span className="tabular-nums">大纲共 {totalNodes} 个节点</span>
-        <div className="flex items-center gap-3">
-          {onOpenMindMap && (
+      {!hideUtilityBar && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2"
+          style={{
+            borderBottom: '0.5px solid var(--hairline)',
+            fontSize: '13px',
+            color: 'var(--ink-secondary)',
+          }}
+        >
+          <span className="tabular-nums">大纲共 {totalNodes} 个节点</span>
+          <div className="flex items-center gap-3">
+            {onOpenMindMap && (
+              <button
+                type="button"
+                onClick={onOpenMindMap}
+                className="inline-flex items-center gap-1 bg-transparent border-0 p-0 cursor-pointer font-medium"
+                style={{ fontSize: '13px', color: 'var(--accent)' }}
+              >
+                <TreeStructure size={15} />
+                <span>思维导图</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={onOpenMindMap}
-              className="inline-flex items-center gap-1 bg-transparent border-0 p-0 cursor-pointer font-medium"
-              style={{ fontSize: '13px', color: 'var(--accent)' }}
+              onClick={expandAll}
+              className="bg-transparent border-0 p-0 cursor-pointer"
+              style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}
             >
-              <TreeStructure size={15} />
-              <span>思维导图</span>
+              展开全部
             </button>
-          )}
-          <button
-            type="button"
-            onClick={expandAll}
-            className="bg-transparent border-0 p-0 cursor-pointer"
-            style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}
-          >
-            展开全部
-          </button>
-          <button
-            type="button"
-            onClick={collapseToDepthTwo}
-            className="bg-transparent border-0 p-0 cursor-pointer"
-            style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}
-          >
-            收起深层
-          </button>
+            <button
+              type="button"
+              onClick={collapseToDepthTwo}
+              className="bg-transparent border-0 p-0 cursor-pointer"
+              style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}
+            >
+              收起深层
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {focusedLookup && (
         <div
@@ -490,7 +655,7 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
         {visibleRoots.map((node) => renderNode(node, 0))}
       </div>
 
-      {editable && (
+      {editable && !hideUtilityBar && (
         <button
           type="button"
           onClick={handleAddRootNode}

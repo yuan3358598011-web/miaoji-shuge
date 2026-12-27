@@ -18,6 +18,9 @@ import {
   TreeStructure,
   Plus,
   Trash,
+  Lock,
+  LockOpen,
+  StopCircle,
 } from '@phosphor-icons/react';
 import type {
   AiProviderConfig,
@@ -30,8 +33,10 @@ import type {
   RichBlock,
   SkillPackage,
 } from '../../core/domain/types';
-import { OutlineTreeBlock } from './OutlineTreeBlock';
+import { OutlineTreeBlock, type ActiveOutlineEditorRef } from './OutlineTreeBlock';
 import { MindMapView } from './MindMapView';
+import { FormattingToolbar, type InlineFormatAction } from './FormattingToolbar';
+import { getFormatWrapper, renderRichInlineTokens, wrapSelectionWithFormat } from './RichTextInline';
 import {
   createOutlineNodeId,
   extractEditableOutlineFromMarkdown,
@@ -64,17 +69,19 @@ interface ReaderViewProps {
   onRemoveHighlight: (highlightId: string) => void;
   onClearHighlightsBySource?: (chapterId: string, source: Highlight['source']) => Promise<void> | void;
   onCreateFlashcardFromText: (chapterId: string, front: string, back: string) => void;
-  onRunRuleHighlight: (chapter: Chapter, density: HighlightDensity) => Promise<void>;
+  onRunRuleHighlight: (chapter: Chapter, density: HighlightDensity) => Promise<{ addedCount: number } | void>;
   onRunAiOrganize: (
     chapters: Chapter[],
     skill: SkillPackage,
-    onProgress: (states: ChapterRunProgress[]) => void
+    onProgress: (states: ChapterRunProgress[]) => void,
+    signal?: AbortSignal
   ) => Promise<{ haltedByFuse: boolean; totalTokensUsed: number; totalCachedTokens: number }>;
   onOpenAiSetup?: () => void;
   onUpdateChapter?: (chapter: Chapter) => Promise<void> | void;
   onCreateChapter?: (bookId: string, title?: string) => Promise<string>;
   onDeleteChapter?: (chapterId: string) => Promise<void> | void;
   onMoveChapter?: (chapterId: string, dir: 'up' | 'down') => Promise<void> | void;
+  onSplitChaptersByDepth2?: (bookId: string) => Promise<number>;
   onRecordStudySeconds: (bookId: string, mode: 'recite', seconds: number) => void;
 }
 
@@ -172,6 +179,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   onCreateChapter,
   onDeleteChapter,
   onMoveChapter,
+  onSplitChaptersByDepth2,
   onRecordStudySeconds,
 }) => {
   const sortedChapters = useMemo(() => [...chapters].sort((a, b) => a.order - b.order), [chapters]);
@@ -180,7 +188,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
   const [viewMode, setViewMode] = useState<'source' | 'note' | 'split'>('source');
   const [noteViewStyle, setNoteViewStyle] = useState<'outline' | 'mindmap'>('outline');
-  const [editMode, setEditMode] = useState(initialEditMode);
   const [paneDir, setPaneDir] = useState<'right' | 'left'>('right');
   const [isClosing, setIsClosing] = useState(false);
   const [reciteMode, setReciteMode] = useState(initialReciteMode);
@@ -200,11 +207,53 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     manual: true,
   });
 
+  // Always-editable by default; locked when user locks or during active reciteMode
+  const isLockedSetting = Boolean(settings.editorLocked);
+  const effectiveLocked = reciteMode || isLockedSetting;
+  const editMode = !effectiveLocked;
+
+  const [editorFocused, setEditorFocused] = useState(Boolean(initialEditMode));
+  const activeOutlineEditorRef = useRef<ActiveOutlineEditorRef | null>(null);
+  const [expandSignal, setExpandSignal] = useState(0);
+  const [collapseSignal, setCollapseSignal] = useState(0);
+
+  // If opened explicitly in edit mode and currently locked, unlock for this session
+  useEffect(() => {
+    if (initialEditMode && settings.editorLocked) {
+      onUpdateSettings({ editorLocked: false });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Global Ctrl/Cmd + L shortcut to toggle editor lock
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        onUpdateSettings({ editorLocked: !settings.editorLocked });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [settings.editorLocked, onUpdateSettings]);
+
   const [selectedSkillId, setSelectedSkillId] = useState(settings.activeSkillId || skills[0]?.id || '');
-  const [runScope, setRunScope] = useState<'chapter' | 'book'>('chapter');
+  const [runScope, setRunScope] = useState<'chapter' | 'selected' | 'book'>('chapter');
+  const [selectedChapterIds, setSelectedChapterIds] = useState<Set<string>>(() =>
+    new Set(activeChapter ? [activeChapter.id] : [])
+  );
   const [aiBusy, setAiBusy] = useState(false);
   const [aiStates, setAiStates] = useState<ChapterRunProgress[]>([]);
   const [aiNotice, setAiNotice] = useState('');
+  const [ruleBusy, setRuleBusy] = useState(false);
+  const [splittingChapters, setSplittingChapters] = useState(false);
+  const aiAbortRef = useRef<AbortController | null>(null);
+
+  const aiDoneCount = useMemo(
+    () => aiStates.filter((s) => s.status === 'done' || s.status === 'cached' || s.status === 'error' || s.status === 'aborted').length,
+    [aiStates]
+  );
+  const aiTotalCount = aiStates.length;
 
   // Local debounced draft for instant 60fps editing
   const [draftNoteMd, setDraftNoteMd] = useState<string>(activeChapter?.structuredNoteMd ?? '');
@@ -343,11 +392,84 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   );
 
   const selectedSkill = skills.find((s) => s.id === selectedSkillId) ?? skills[0];
-  const targetAiChapters = runScope === 'book' ? sortedChapters : activeChapter ? [activeChapter] : [];
+  const targetAiChapters = useMemo(() => {
+    if (runScope === 'book') return sortedChapters;
+    if (runScope === 'selected') return sortedChapters.filter((c) => selectedChapterIds.has(c.id));
+    return activeChapter ? [activeChapter] : [];
+  }, [runScope, sortedChapters, selectedChapterIds, activeChapter]);
+
   const costEstimate = useMemo(() => {
     if (!activeProvider || !selectedSkill || targetAiChapters.length === 0) return null;
     return estimateBatchCost(targetAiChapters, selectedSkill, activeProvider);
   }, [activeProvider, selectedSkill, targetAiChapters]);
+
+  const canSplitByDepth2 = useMemo(() => {
+    if (!onSplitChaptersByDepth2) return false;
+    return sortedChapters.some((ch) =>
+      ch.blocks.some((b) => b.type === 'outline' && b.items.some((n) => n.children.length > 0))
+    );
+  }, [onSplitChaptersByDepth2, sortedChapters]);
+
+  const handleToggleNodeHighlight = (nodeId: string, text: string) => {
+    if (!activeChapter) return;
+    const clean = text.trim();
+    if (!clean) return;
+    const existing = rawChapterHighlights.find(
+      (h) => h.blockId === nodeId || (h.text === clean && h.blockId.startsWith('node-'))
+    );
+    if (existing) {
+      onRemoveHighlight(existing.id);
+    } else {
+      onAddManualHighlight(activeChapter.id, nodeId, clean, 0, clean.length);
+    }
+  };
+
+  const handleFormatAction = (action: InlineFormatAction) => {
+    if (action.type === 'insertTable') {
+      const headerRow = `| ${Array.from({ length: action.cols }, (_, i) => `列 ${i + 1}`).join(' | ')} |`;
+      const sepRow = `| ${Array.from({ length: action.cols }, () => '---').join(' | ')} |`;
+      const bodyRows = Array.from({ length: Math.max(1, action.rows - 1) }, (_, r) =>
+        `| ${Array.from({ length: action.cols }, (_, c) => `R${r + 1}C${c + 1}`).join(' | ')} |`
+      );
+      const tableBlock: RichBlock = {
+        id: `tbl-${Date.now()}`,
+        type: 'table',
+        headers: Array.from({ length: action.cols }, (_, i) => `列 ${i + 1}`),
+        rows: Array.from({ length: Math.max(1, action.rows - 1) }, (_, r) =>
+          Array.from({ length: action.cols }, (_, c) => `单元格 ${r + 1}-${c + 1}`)
+        ),
+      };
+      if (viewMode === 'note') {
+        const mdTable = [headerRow, sepRow, ...bodyRows].join('\n');
+        const nextMd = `${draftNoteMd.trimEnd()}\n\n${mdTable}\n`;
+        setDraftNoteMd(nextMd);
+        scheduleChapterSave({ structuredNoteMd: nextMd });
+      } else {
+        const nextBlocks = [...draftBlocks, tableBlock];
+        setDraftBlocks(nextBlocks);
+        scheduleChapterSave({ blocks: nextBlocks });
+      }
+      return;
+    }
+
+    const editor = activeOutlineEditorRef.current;
+    if (!editor) return;
+    const { textarea, getText, setText, nodeId } = editor;
+    const current = getText();
+    const start = textarea.selectionStart ?? current.length;
+    const end = textarea.selectionEnd ?? current.length;
+    const wrapper = getFormatWrapper(action);
+    if (!wrapper.prefix && !wrapper.suffix) return;
+    const res = wrapSelectionWithFormat(current, start, end, wrapper);
+    setText(res.nextText, res.nextStart, res.nextEnd);
+
+    if (action.type === 'highlight' && activeChapter && end > start) {
+      const selected = current.slice(start, end).trim();
+      if (selected.length >= 2) {
+        onAddManualHighlight(activeChapter.id, nodeId, selected, start, end);
+      }
+    }
+  };
 
   const toggleReveal = (id: string) => {
     setRevealedIds((prev) => {
@@ -369,7 +491,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     if (source === 'rule') {
       return {
         background: 'var(--hl-rule-bg)',
-        borderBottom: '1px dotted var(--hl-rule-line)',
+        borderBottom: '1.5px dotted var(--hl-rule-line)',
         color: 'var(--ink-primary)',
       };
     }
@@ -395,6 +517,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     return '整理笔记重点';
   };
 
+  // True inline <span role="button"> prevents <button> box wrapping that stranded trailing punctuation on its own line
   const renderHighlightButton = (
     id: string,
     sliceText: string,
@@ -403,9 +526,10 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   ) => {
     const isMasked = reciteMode && !revealedIds.has(id);
     return (
-      <button
+      <span
         key={id}
-        type="button"
+        role="button"
+        tabIndex={0}
         onClick={(e) => {
           e.stopPropagation();
           if (reciteMode) {
@@ -414,28 +538,39 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             onRemoveHighlight(id);
           }
         }}
-        className={`no-press-scale inline border-0 cursor-pointer align-baseline text-left ${
-          isMasked ? 'px-1 py-0.5 rounded-[5px]' : 'px-0 py-0 mx-0 rounded-[2px]'
-        }`}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            e.stopPropagation();
+            if (reciteMode) toggleReveal(id);
+          }
+        }}
+        className={`cursor-pointer ${isMasked ? 'px-1 py-0.5 rounded-[4px]' : 'rounded-[2px]'}`}
         style={
           isMasked
             ? {
+                display: 'inline',
+                boxDecorationBreak: 'clone',
+                WebkitBoxDecorationBreak: 'clone',
                 background: 'var(--cloze-bg)',
                 border: '0.5px solid var(--cloze-border)',
                 color: 'transparent',
                 textShadow: 'none',
                 userSelect: 'none',
-                transition: 'background-color 180ms ease, color 160ms ease, border-color 180ms ease, padding 180ms ease',
+                transition: 'background-color 180ms ease, color 160ms ease, border-color 180ms ease',
               }
             : {
+                display: 'inline',
+                boxDecorationBreak: 'clone',
+                WebkitBoxDecorationBreak: 'clone',
                 ...getHighlightStyle(source),
-                transition: 'background-color 180ms ease, color 160ms ease, border-color 180ms ease, padding 180ms ease',
+                transition: 'background-color 180ms ease, color 160ms ease, border-color 180ms ease',
               }
         }
         title={reciteMode ? '点击显隐答案' : `${getSourceLabel(source)}${removable ? ' · 点击移除' : ''}`}
       >
         {sliceText}
-      </button>
+      </span>
     );
   };
 
@@ -444,19 +579,19 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       .filter((h) => h.blockId === blockId && h.startOffset >= 0 && h.endOffset <= text.length && h.endOffset > h.startOffset)
       .sort((a, b) => a.startOffset - b.startOffset);
 
-    if (hls.length === 0) return text;
+    if (hls.length === 0) return renderRichInlineTokens(text, blockId);
     const nodes: React.ReactNode[] = [];
     let cursor = 0;
 
     for (const h of hls) {
       if (h.startOffset < cursor) continue;
       if (h.startOffset > cursor) {
-        nodes.push(text.slice(cursor, h.startOffset));
+        nodes.push(renderRichInlineTokens(text.slice(cursor, h.startOffset), `${blockId}-p-${cursor}`));
       }
       nodes.push(renderHighlightButton(h.id, text.slice(h.startOffset, h.endOffset), true, h.source));
       cursor = h.endOffset;
     }
-    if (cursor < text.length) nodes.push(text.slice(cursor));
+    if (cursor < text.length) nodes.push(renderRichInlineTokens(text.slice(cursor), `${blockId}-tail`));
     return nodes;
   };
 
@@ -693,6 +828,10 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             key={`${blk.id}-mindmap`}
             rootTitle={activeChapter?.title ?? book.title}
             items={blk.items}
+            highlights={chapterHighlights}
+            reciteMode={reciteMode}
+            locked={effectiveLocked}
+            onToggleNodeHighlight={handleToggleNodeHighlight}
             onChangeItems={(nextItems) => {
               handleUpdateBlock(blk.id, (b) => (b.type === 'outline' ? { ...b, items: nextItems } : b));
               if (activeChapter) {
@@ -716,6 +855,12 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           items={blk.items}
           rootTitle={activeChapter?.title ?? book.title}
           editable={editMode}
+          expandSignal={expandSignal}
+          collapseSignal={collapseSignal}
+          onActiveEditorChange={(ed) => {
+            activeOutlineEditorRef.current = ed;
+            setEditorFocused(Boolean(ed));
+          }}
           onChangeItems={(nextItems) => {
             handleUpdateBlock(blk.id, (b) => (b.type === 'outline' ? { ...b, items: nextItems } : b));
             if (activeChapter) {
@@ -810,11 +955,23 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           <div className="flex flex-wrap items-center justify-center gap-2.5">
             <button
               type="button"
-              onClick={() => activeChapter && void onRunRuleHighlight(activeChapter, settings.highlightDensity)}
-              className="h-10 px-5 rounded-full border-0 cursor-pointer font-medium"
+              disabled={ruleBusy}
+              onClick={async () => {
+                if (!activeChapter) return;
+                setRuleBusy(true);
+                try {
+                  const res = await onRunRuleHighlight(activeChapter, settings.highlightDensity);
+                  if (res && typeof res.addedCount === 'number') {
+                    setAiNotice(`已完成本地规则整理：新增 ${res.addedCount} 条重点`);
+                  }
+                } finally {
+                  setRuleBusy(false);
+                }
+              }}
+              className="h-10 px-5 rounded-full border-0 cursor-pointer font-medium disabled:opacity-50"
               style={{ background: 'var(--accent)', color: 'var(--accent-ink)', fontSize: '14px' }}
             >
-              立即用本地规则生成
+              {ruleBusy ? '整理中…' : '立即用本地规则生成'}
             </button>
             <button
               type="button"
@@ -822,7 +979,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                 if (!activeChapter) return;
                 const firstNode: OutlineNode = { id: createOutlineNodeId(), text: '', children: [] };
                 handleUpdateOutlineNotes([firstNode]);
-                setEditMode(true);
+                if (settings.editorLocked) onUpdateSettings({ editorLocked: false });
                 setNoteViewStyle('outline');
               }}
               className="h-10 px-5 rounded-full border-0 cursor-pointer font-medium"
@@ -840,6 +997,10 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         <MindMapView
           rootTitle={activeChapter?.title ?? book.title}
           items={editableOutlineNodes}
+          highlights={chapterHighlights}
+          reciteMode={reciteMode}
+          locked={effectiveLocked}
+          onToggleNodeHighlight={handleToggleNodeHighlight}
           onChangeItems={handleUpdateOutlineNotes}
           onSwitchToOutline={() => setNoteViewStyle('outline')}
         />
@@ -851,36 +1012,87 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       cleanText: string;
       spans: Array<{ id: string; start: number; end: number; removable: boolean; source?: Highlight['source'] }>;
     }): React.ReactNode => {
-      if (entry.spans.length === 0) return entry.cleanText;
+      if (entry.spans.length === 0) return renderRichInlineTokens(entry.cleanText, entry.blockId);
       const nodes: React.ReactNode[] = [];
       let cursor = 0;
       for (const s of entry.spans) {
         if (s.start < cursor) continue;
-        if (s.start > cursor) nodes.push(entry.cleanText.slice(cursor, s.start));
+        if (s.start > cursor) {
+          nodes.push(renderRichInlineTokens(entry.cleanText.slice(cursor, s.start), `${entry.blockId}-p-${cursor}`));
+        }
         nodes.push(renderHighlightButton(s.id, entry.cleanText.slice(s.start, s.end), s.removable, s.source));
         cursor = s.end;
       }
-      if (cursor < entry.cleanText.length) nodes.push(entry.cleanText.slice(cursor));
+      if (cursor < entry.cleanText.length) {
+        nodes.push(renderRichInlineTokens(entry.cleanText.slice(cursor), `${entry.blockId}-tail`));
+      }
       return nodes;
     };
 
+    const singleNoteToolbar = (
+      <div
+        className="flex items-center justify-between gap-2 pb-2.5 mb-3"
+        style={{ borderBottom: '0.5px solid var(--hairline)', fontSize: '13px', color: 'var(--ink-secondary)' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <span>{editMode ? '单击文字即可直接编辑' : '已锁定（只读 / 背诵模式）'}</span>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setNoteViewStyle('mindmap')}
+            className="inline-flex items-center gap-1 bg-transparent border-0 cursor-pointer p-0"
+            style={{ fontSize: '13px', color: 'var(--accent)', fontWeight: 500 }}
+          >
+            <TreeStructure size={14} />
+            <span>思维导图</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setExpandSignal((n) => n + 1)}
+            className="bg-transparent border-0 cursor-pointer p-0"
+            style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}
+          >
+            展开全部
+          </button>
+          <button
+            type="button"
+            onClick={() => setCollapseSignal((n) => n + 1)}
+            className="bg-transparent border-0 cursor-pointer p-0"
+            style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}
+          >
+            收起深层
+          </button>
+        </div>
+      </div>
+    );
+
     if (editMode) {
       return (
-        <OutlineTreeBlock
-          items={editableOutlineNodes}
-          rootTitle={activeChapter?.title ?? book.title}
-          editable
-          onChangeItems={handleUpdateOutlineNotes}
-          onOpenMindMap={() => setNoteViewStyle('mindmap')}
-          renderText={(nodeId, text) => {
-            const entry = parsedNoteMap.get(nodeId);
-            return entry ? renderNoteSpans(entry) : text;
-          }}
-          onMouseUpText={(nodeId, text) => {
-            const entry = parsedNoteMap.get(nodeId);
-            handleParagraphMouseUp(nodeId, entry ? entry.cleanText : text);
-          }}
-        />
+        <div>
+          {singleNoteToolbar}
+          <OutlineTreeBlock
+            items={editableOutlineNodes}
+            rootTitle={activeChapter?.title ?? book.title}
+            editable
+            hideUtilityBar
+            expandSignal={expandSignal}
+            collapseSignal={collapseSignal}
+            onActiveEditorChange={(ed) => {
+              activeOutlineEditorRef.current = ed;
+              setEditorFocused(Boolean(ed));
+            }}
+            onChangeItems={handleUpdateOutlineNotes}
+            onOpenMindMap={() => setNoteViewStyle('mindmap')}
+            renderText={(nodeId, text) => {
+              const entry = parsedNoteMap.get(nodeId);
+              return entry ? renderNoteSpans(entry) : renderRichInlineTokens(text, nodeId);
+            }}
+            onMouseUpText={(nodeId, text) => {
+              const entry = parsedNoteMap.get(nodeId);
+              handleParagraphMouseUp(nodeId, entry ? entry.cleanText : text);
+            }}
+          />
+        </div>
       );
     }
 
@@ -889,6 +1101,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
     return (
       <div className="space-y-3" style={{ lineHeight: 1.85 }}>
+        {singleNoteToolbar}
         {parsedNoteSegments.map((seg, i) => {
           if (seg.kind === 'heading') {
             if (seg.level === 2) {
@@ -949,10 +1162,13 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                 key={`ol-${activeChapter?.id ?? ''}-${seg.lineIdx}`}
                 items={seg.items}
                 rootTitle={activeChapter?.title ?? book.title}
+                hideUtilityBar
+                expandSignal={expandSignal}
+                collapseSignal={collapseSignal}
                 onOpenMindMap={() => setNoteViewStyle('mindmap')}
                 renderText={(nodeId, text) => {
                   const entry = parsedNoteMap.get(nodeId);
-                  return entry ? renderNoteSpans(entry) : text;
+                  return entry ? renderNoteSpans(entry) : renderRichInlineTokens(text, nodeId);
                 }}
                 onMouseUpText={(nodeId, text) => {
                   const entry = parsedNoteMap.get(nodeId);
@@ -983,15 +1199,14 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       className={`min-h-screen relative ${isClosing ? 'animate-book-close' : 'animate-book-open'}`}
       style={{ background: 'var(--bg-canvas)' }}
     >
-      {/* Floating top translucent reader bar */}
+      {/* Floating top reader bar (solid warm paper per Option C) */}
       <header
         className={`fixed top-0 inset-x-0 z-30 flex items-center justify-between gap-2 px-4 pt-safe pb-2.5 transition-transform duration-250 ${
           chromeVisible ? 'translate-y-0' : '-translate-y-full'
         }`}
         style={{
-          background: 'var(--bg-glass)',
-          backdropFilter: 'blur(24px) saturate(180%)',
-          borderBottom: '0.5px solid var(--hairline)',
+          background: 'var(--bg-canvas)',
+          borderBottom: '1px solid var(--hairline)',
         }}
       >
         <button
@@ -1017,6 +1232,46 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         />
 
         <div className="flex items-center gap-1 shrink-0">
+          {aiBusy && (
+            <button
+              type="button"
+              onClick={() => setAiSheetOpen(true)}
+              aria-label="查看后台整理进度"
+              title="后台整理中，点击查看或中止"
+              className="relative w-9 h-9 rounded-full flex items-center justify-center border-0 bg-transparent cursor-pointer"
+              style={{ color: 'var(--accent)' }}
+            >
+              <svg width="26" height="26" viewBox="0 0 26 26" className="absolute inset-0 m-auto">
+                <circle cx="13" cy="13" r="10.5" fill="none" stroke="var(--hairline)" strokeWidth="2.2" />
+                <circle
+                  cx="13"
+                  cy="13"
+                  r="10.5"
+                  fill="none"
+                  stroke="var(--accent)"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeDasharray={`${Math.PI * 21}`}
+                  strokeDashoffset={`${Math.PI * 21 * (1 - (aiTotalCount > 0 ? Math.max(0.08, aiDoneCount / aiTotalCount) : 0.25))}`}
+                  className={aiDoneCount === 0 ? 'animate-ring-spin' : ''}
+                  style={{ transformOrigin: '13px 13px', transform: 'rotate(-90deg)' }}
+                />
+              </svg>
+              <span className="tabular-nums font-medium" style={{ fontSize: '9px' }}>
+                {aiTotalCount > 0 ? `${aiDoneCount}/${aiTotalCount}` : '…'}
+              </span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onUpdateSettings({ editorLocked: !isLockedSetting })}
+            aria-label={isLockedSetting ? '解锁编辑' : '锁定防误触'}
+            title={isLockedSetting ? '已锁定，点击解锁编辑 (Ctrl+L)' : '点击锁定防误触 (Ctrl+L)'}
+            className="w-8 h-8 rounded-full flex items-center justify-center border-0 bg-transparent cursor-pointer"
+            style={{ color: effectiveLocked ? 'var(--accent)' : 'var(--ink-secondary)' }}
+          >
+            {effectiveLocked ? <Lock size={17} weight="fill" /> : <LockOpen size={17} />}
+          </button>
           {book.primaryFormat === 'pdf' && book.sourceBlobIds[0] && (
             <button
               type="button"
@@ -1056,7 +1311,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           const sel = window.getSelection()?.toString().trim();
           if (!sel) setChromeVisible((v) => !v);
         }}
-        className={`reader-prose mx-auto px-6 pt-20 pb-32 ${
+        className={`reader-prose mx-auto px-6 pt-20 pb-36 ${
           viewMode === 'split' || noteViewStyle === 'mindmap' ? 'max-w-[1160px]' : 'max-w-[700px]'
         } ${settings.readerFontFamily === 'serif' ? 'font-serif-editorial' : ''}`}
         style={{ fontSize: `${settings.readerFontSize}px`, color: 'var(--ink-primary)', transition: 'none' }}
@@ -1127,6 +1382,13 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         )}
       </main>
 
+      {/* Single-row inline formatting toolbar when unlocked & editing */}
+      <FormattingToolbar
+        visible={editMode && editorFocused && noteViewStyle !== 'mindmap' && !pendingSelection}
+        onAction={handleFormatAction}
+        onClose={() => setEditorFocused(false)}
+      />
+
       {/* Text selection floating highlight toolbar */}
       {pendingSelection && activeChapter && (
         <div
@@ -1172,7 +1434,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         </div>
       )}
 
-      {/* Floating bottom Apple Maps reader control pill */}
+      {/* Floating bottom reader control pill */}
       <div
         className={`fixed inset-x-0 bottom-0 z-30 flex items-center justify-center px-4 pb-safe pointer-events-none transition-transform duration-250 ${
           chromeVisible ? 'translate-y-0' : 'translate-y-24'
@@ -1189,6 +1451,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               setReciteMode((m) => !m);
               setRevealedIds(new Set());
               setMaskedCells(new Set());
+              setEditorFocused(false);
             }}
             className="flex items-center gap-1.5 px-4 h-10 rounded-full border-0 cursor-pointer font-medium"
             style={{
@@ -1230,28 +1493,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
           <button
             type="button"
-            onClick={() => {
-              setEditMode((e) => !e);
-              if (reciteMode) {
-                setReciteMode(false);
-                setRevealedIds(new Set());
-                setMaskedCells(new Set());
-              }
-            }}
-            className="flex items-center gap-1.5 px-3.5 h-10 rounded-full border-0 cursor-pointer"
-            style={{
-              background: editMode ? 'var(--accent)' : 'transparent',
-              color: editMode ? 'var(--accent-ink)' : 'var(--ink-primary)',
-              fontSize: '14px',
-              fontWeight: 500,
-            }}
-          >
-            <PencilSimple size={17} weight={editMode ? 'fill' : 'regular'} />
-            <span>{editMode ? '完成' : '编辑'}</span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => setNoteViewStyle((v) => (v === 'mindmap' ? 'outline' : 'mindmap'))}
             className="flex items-center gap-1.5 px-3.5 h-10 rounded-full border-0 cursor-pointer"
             style={{
@@ -1280,7 +1521,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         </div>
       </div>
 
-      {/* TOC Bottom Sheet (with rename / reorder / delete / create chapter) */}
+      {/* TOC Bottom Sheet (with rename / reorder / delete / create / depth-2 split) */}
       <BottomSheet open={tocOpen} onClose={() => { setTocOpen(false); setEditingChapterId(null); }} title="目录">
         <div className="space-y-0.5">
           {sortedChapters.map((ch, idx) => {
@@ -1396,22 +1637,46 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           })}
         </div>
 
-        {onCreateChapter && (
-          <button
-            type="button"
-            onClick={async () => {
-              const newChId = await onCreateChapter(book.id, `第 ${sortedChapters.length + 1} 节`);
-              setChapterId(newChId);
-              setEditMode(true);
-              setTocOpen(false);
-            }}
-            className="mt-4 w-full h-11 rounded-xl border-0 cursor-pointer font-medium flex items-center justify-center gap-1.5"
-            style={{ background: 'var(--bg-subtle)', color: 'var(--ink-primary)', fontSize: '14px' }}
-          >
-            <Plus size={16} />
-            <span>新建空白大纲章节</span>
-          </button>
-        )}
+        <div className="mt-4 space-y-2">
+          {canSplitByDepth2 && onSplitChaptersByDepth2 && (
+            <button
+              type="button"
+              disabled={splittingChapters}
+              onClick={async () => {
+                if (!window.confirm('将当前大纲按第 2 层拆分为独立子章节？现有重点会自动迁移到对应子章节。')) return;
+                setSplittingChapters(true);
+                try {
+                  const count = await onSplitChaptersByDepth2(book.id);
+                  if (count > 0) setTocOpen(false);
+                } finally {
+                  setSplittingChapters(false);
+                }
+              }}
+              className="w-full h-10 rounded-xl border-0 cursor-pointer font-medium flex items-center justify-center gap-1.5 disabled:opacity-50"
+              style={{ background: 'var(--accent-soft)', color: 'var(--accent)', fontSize: '13px' }}
+            >
+              <TreeStructure size={15} />
+              <span>{splittingChapters ? '正在拆分…' : '按第 2 层拆分为子章节'}</span>
+            </button>
+          )}
+
+          {onCreateChapter && (
+            <button
+              type="button"
+              onClick={async () => {
+                const newChId = await onCreateChapter(book.id, `第 ${sortedChapters.length + 1} 节`);
+                setChapterId(newChId);
+                if (settings.editorLocked) onUpdateSettings({ editorLocked: false });
+                setTocOpen(false);
+              }}
+              className="w-full h-11 rounded-xl border-0 cursor-pointer font-medium flex items-center justify-center gap-1.5"
+              style={{ background: 'var(--bg-subtle)', color: 'var(--ink-primary)', fontSize: '14px' }}
+            >
+              <Plus size={16} />
+              <span>新建空白大纲章节</span>
+            </button>
+          )}
+        </div>
       </BottomSheet>
 
       {/* Typography Bottom Sheet */}
@@ -1533,15 +1798,27 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             </div>
             <button
               type="button"
+              disabled={ruleBusy}
               onClick={async () => {
                 if (!activeChapter) return;
-                await onRunRuleHighlight(activeChapter, settings.highlightDensity);
-                setAiNotice('已完成本地规则整理与划重点');
+                setRuleBusy(true);
+                try {
+                  const res = await onRunRuleHighlight(activeChapter, settings.highlightDensity);
+                  const label = settings.highlightDensity === 'low' ? '精简' : settings.highlightDensity === 'high' ? '详尽' : '适中';
+                  const added = res && typeof res.addedCount === 'number' ? res.addedCount : null;
+                  setAiNotice(
+                    added !== null
+                      ? `已按「${label}」重新划重点：新增 ${added} 条`
+                      : `已按「${label}」完成本地规则整理与划重点`
+                  );
+                } finally {
+                  setRuleBusy(false);
+                }
               }}
-              className="w-full h-11 rounded-xl border-0 cursor-pointer font-medium"
+              className="w-full h-11 rounded-xl border-0 cursor-pointer font-medium disabled:opacity-50"
               style={{ background: 'var(--bg-subtle)', color: 'var(--ink-primary)', fontSize: '15px' }}
             >
-              重新运行本节本地划重点
+              {ruleBusy ? '正在重新划重点…' : '重新运行本节本地划重点'}
             </button>
           </div>
 
@@ -1565,25 +1842,75 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               </select>
             </div>
 
-            <div className="flex items-center justify-between gap-3">
-              <span style={{ fontSize: '14px', color: 'var(--ink-secondary)' }}>处理范围</span>
-              <div className="flex gap-1.5">
-                {([['chapter', '仅当前章'], ['book', `整本书 (${sortedChapters.length}章)`]] as const).map(([val, label]) => (
-                  <button
-                    key={val}
-                    type="button"
-                    onClick={() => setRunScope(val)}
-                    className="px-3.5 h-8 rounded-full border-0 cursor-pointer"
-                    style={{
-                      fontSize: '13px',
-                      background: runScope === val ? 'var(--accent)' : 'var(--bg-subtle)',
-                      color: runScope === val ? 'var(--accent-ink)' : 'var(--ink-secondary)',
-                    }}
-                  >
-                    {label}
-                  </button>
-                ))}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-3">
+                <span style={{ fontSize: '14px', color: 'var(--ink-secondary)' }}>处理范围</span>
+                <div className="flex gap-1.5">
+                  {([
+                    ['chapter', '仅当前章'],
+                    ['selected', '自选章节'],
+                    ['book', `整本书 (${sortedChapters.length})`],
+                  ] as const).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => {
+                        setRunScope(val);
+                        if (val === 'selected' && selectedChapterIds.size === 0 && activeChapter) {
+                          setSelectedChapterIds(new Set([activeChapter.id]));
+                        }
+                      }}
+                      className="px-3 h-8 rounded-full border-0 cursor-pointer"
+                      style={{
+                        fontSize: '13px',
+                        background: runScope === val ? 'var(--accent)' : 'var(--bg-subtle)',
+                        color: runScope === val ? 'var(--accent-ink)' : 'var(--ink-secondary)',
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
+
+              {runScope === 'chapter' && activeChapter && (
+                <div className="text-right truncate" style={{ fontSize: '13px', color: 'var(--ink-tertiary)' }}>
+                  当前目标：{activeChapter.title}
+                </div>
+              )}
+
+              {runScope === 'selected' && (
+                <div
+                  className="max-h-44 overflow-y-auto rounded-xl px-2 py-1.5 space-y-0.5"
+                  style={{ background: 'var(--bg-subtle)' }}
+                >
+                  {sortedChapters.map((ch) => {
+                    const checked = selectedChapterIds.has(ch.id);
+                    return (
+                      <label
+                        key={ch.id}
+                        className="flex items-center gap-2.5 px-2 py-1.5 rounded-lg cursor-pointer"
+                        style={{ fontSize: '13px', color: 'var(--ink-primary)' }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => {
+                            setSelectedChapterIds((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(ch.id)) next.delete(ch.id);
+                              else next.add(ch.id);
+                              return next;
+                            });
+                          }}
+                          className="accent-[var(--accent)]"
+                        />
+                        <span className="truncate">{ch.title}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* Pre-call Cost & Cache Hit Estimator */}
@@ -1604,39 +1931,79 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               </div>
             )}
 
-            <button
-              type="button"
-              disabled={aiBusy}
-              onClick={async () => {
-                const hasKey = Boolean(activeProvider?.apiKey?.trim()) || activeProvider?.id === 'ollama';
-                if (!hasKey) {
-                  setAiSheetOpen(false);
-                  onOpenAiSetup?.();
-                  return;
-                }
-                if (!selectedSkill || targetAiChapters.length === 0) return;
-                setAiBusy(true);
-                setAiNotice('');
-                try {
-                  const res = await onRunAiOrganize(targetAiChapters, selectedSkill, setAiStates);
-                  setAiNotice(
-                    res.haltedByFuse
-                      ? '已触发预算熔断保护，任务已安全停止'
-                      : `处理完成，共消耗 ${res.totalTokensUsed.toLocaleString()} tokens（缓存命中 ${res.totalCachedTokens.toLocaleString()}）`
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={aiBusy || (runScope === 'selected' && targetAiChapters.length === 0)}
+                onClick={async () => {
+                  const hasKey = Boolean(activeProvider?.apiKey?.trim()) || activeProvider?.id === 'ollama';
+                  if (!hasKey) {
+                    setAiSheetOpen(false);
+                    onOpenAiSetup?.();
+                    return;
+                  }
+                  if (!selectedSkill || targetAiChapters.length === 0) return;
+                  const controller = new AbortController();
+                  aiAbortRef.current = controller;
+                  setAiBusy(true);
+                  setAiNotice('');
+                  setAiStates(
+                    targetAiChapters.map((c) => ({
+                      chapterId: c.id,
+                      title: c.title,
+                      status: 'pending',
+                      message: '等待队列',
+                    }))
                   );
-                } finally {
-                  setAiBusy(false);
-                }
-              }}
-              className="w-full h-11 rounded-xl border-0 cursor-pointer font-medium disabled:opacity-45"
-              style={{ background: 'var(--accent)', color: 'var(--accent-ink)', fontSize: '15px' }}
-            >
-              {aiBusy
-                ? '正在按章节队列处理…'
-                : activeProvider?.apiKey?.trim() || activeProvider?.id === 'ollama'
-                  ? '开始 AI 整理与制卡'
-                  : '未配置 API Key，去引导配置'}
-            </button>
+                  try {
+                    const res = await onRunAiOrganize(
+                      targetAiChapters,
+                      selectedSkill,
+                      setAiStates,
+                      controller.signal
+                    );
+                    if (controller.signal.aborted) {
+                      setAiNotice('已中止后台整理任务');
+                    } else {
+                      setAiNotice(
+                        res.haltedByFuse
+                          ? '已触发预算熔断保护，任务已安全停止'
+                          : `处理完成，共消耗 ${res.totalTokensUsed.toLocaleString()} tokens（缓存命中 ${res.totalCachedTokens.toLocaleString()}）`
+                      );
+                    }
+                  } finally {
+                    aiAbortRef.current = null;
+                    setAiBusy(false);
+                  }
+                }}
+                className="flex-1 h-11 rounded-xl border-0 cursor-pointer font-medium disabled:opacity-45"
+                style={{ background: 'var(--accent)', color: 'var(--accent-ink)', fontSize: '15px' }}
+              >
+                {aiBusy
+                  ? `后台整理中 (${aiDoneCount}/${aiTotalCount || targetAiChapters.length})…`
+                  : activeProvider?.apiKey?.trim() || activeProvider?.id === 'ollama'
+                    ? `开始 AI 整理（${targetAiChapters.length} 章）`
+                    : '未配置 API Key，去引导配置'}
+              </button>
+              {aiBusy && (
+                <button
+                  type="button"
+                  onClick={() => aiAbortRef.current?.abort()}
+                  aria-label="中止任务"
+                  className="h-11 px-3.5 rounded-xl border-0 cursor-pointer font-medium flex items-center gap-1 shrink-0"
+                  style={{ background: 'var(--bg-subtle)', color: 'var(--danger)', fontSize: '13px' }}
+                >
+                  <StopCircle size={17} />
+                  <span>中止</span>
+                </button>
+              )}
+            </div>
+
+            {aiBusy && (
+              <p className="m-0 text-center" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
+                关闭窗口后后台仍会继续运行，右上角进度环可随时查看或中止
+              </p>
+            )}
 
             {aiNotice && (
               <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl" style={{ background: 'var(--accent-soft)', color: 'var(--accent)', fontSize: '13px' }}>

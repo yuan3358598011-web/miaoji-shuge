@@ -39,6 +39,10 @@
   --cloze-border: rgba(30, 94, 85, 0.42);
   --danger: #b42318;
   --danger-soft: rgba(180, 35, 24, 0.1);
+  --fmt-teal: #1e5e55;
+  --fmt-crimson: #9e3b33;
+  --fmt-amber: #8a5a10;
+  --select-flash-bg: rgba(29, 29, 31, 0.11);
   --card-shadow: none;
   --book-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.08);
   --font-sans: -apple-system, BlinkMacSystemFont, "HarmonyOS Sans SC", "PingFang SC", "MiSans", "Microsoft YaHei UI", sans-serif;
@@ -592,6 +596,35 @@ button:not(:disabled):not(.no-press-scale):active {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* Subtle double-grey flash feedback when selecting a node/mindmap item */
+@keyframes node-select-flash {
+  0%   { background-color: transparent; }
+  22%  { background-color: var(--select-flash-bg); }
+  46%  { background-color: transparent; }
+  72%  { background-color: var(--select-flash-bg); }
+  100% { background-color: transparent; }
+}
+.animate-node-flash {
+  animation: node-select-flash 520ms ease-out both;
+}
+
+/* Inline rich Markdown formatting tokens (zero box breaks, true inline flow) */
+.fmt-sm { font-size: 0.88em; opacity: 0.88; }
+.fmt-lg { font-size: 1.15em; font-weight: 600; }
+.fmt-u  { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
+.fmt-s  { text-decoration: line-through; opacity: 0.72; }
+.fmt-color-teal    { color: var(--fmt-teal); }
+.fmt-color-crimson { color: var(--fmt-crimson); }
+.fmt-color-amber   { color: var(--fmt-amber); }
+
+/* Google Play-style circular progress ring spin */
+@keyframes ring-spin {
+  to { transform: rotate(360deg); }
+}
+.animate-ring-spin {
+  animation: ring-spin 1.15s linear infinite;
 }
 
 /* Safe area padding for Android gesture bar & HarmonyOS indicator */

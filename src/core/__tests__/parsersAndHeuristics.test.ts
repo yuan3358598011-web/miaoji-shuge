@@ -16,6 +16,7 @@ import {
 } from '../connectors/outlineTree';
 import { parseEpubBuffer, parsePptxBuffer } from '../parsers/documentParser';
 import { runOfflineRuleHighlight } from '../highlighters/ruleHighlighter';
+import { getFormatWrapper, wrapSelectionWithFormat } from '../../components/reader/RichTextInline';
 
 describe('8-Format Parsers, Connectors & Offline Heuristics', () => {
   it('parses Obsidian markdown preserving ==highlights==, #tags, tables, and LaTeX math', () => {
@@ -253,8 +254,8 @@ $$
     expect(res.highlights.some((h) => h.id === 'hl-imp-1' && h.source === 'import')).toBe(true);
     // Adds non-overlapping rule highlights on outline nodes
     expect(res.highlights.some((h) => h.source === 'rule' && h.blockId === 'on-2')).toBe(true);
-    // Preserves nested indentation in generated structuredNoteMd
-    expect(res.structuredNoteMd).toContain('\n  - 社会工作本质是一种科学的助人活动。');
+    // Clean Microeconomics-style module heading + bullet hierarchy in structuredNoteMd
+    expect(res.structuredNoteMd).toContain('### 社会工作的核心是专业助人活动，详见《社会工作导论》。\n- 社会工作本质是一种科学的助人活动。');
   });
 
   it('supports Mubu-style outline editing (sibling/child/indent/outdent/note/delete) and Markdown round-trip', () => {
@@ -287,5 +288,86 @@ $$
     const deleted = deleteOutlineNode(outdented, withChild.newId);
     expect(deleted.next[0].children.length).toBe(1);
     expect(deleted.focusId).toBe(sib.newId);
+  });
+
+  it('splits Mubu OPML into level-2 subchapters when splitDepth is 2', () => {
+    const opml = `<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+  <head><title>社会工作导论</title></head>
+  <body>
+    <outline text="第一篇 基础">
+      <outline text="第一章 什么是社会工作">
+        <outline text="核心定义" />
+      </outline>
+      <outline text="第二章 历史发展">
+        <outline text="专业起源" />
+      </outline>
+    </outline>
+  </body>
+</opml>`;
+    const ch1 = parseMubuOpml(opml, 'sw.opml', { splitDepth: 1 });
+    expect(ch1.chapters.length).toBe(1);
+
+    const ch2 = parseMubuOpml(opml, 'sw.opml', { splitDepth: 2 });
+    expect(ch2.chapters.length).toBe(2);
+    expect(ch2.chapters[0].title).toContain('第一篇 基础');
+    expect(ch2.chapters[0].title).toContain('第一章 什么是社会工作');
+    expect(ch2.chapters[1].title).toContain('第二章 历史发展');
+  });
+
+  it('differentiates low / medium / high rule highlight densities on outline trees', () => {
+    const items = Array.from({ length: 18 }, (_, i) => ({
+      id: `n-${i}`,
+      text: `知识点${i + 1}：社会工作核心方法包括个案、小组与社区工作，其本质是专业助人。`,
+      children: [
+        {
+          id: `n-${i}-c1`,
+          text: `细分特征${i + 1}：强调价值伦理与服务对象的自主权。`,
+          children: [
+            {
+              id: `n-${i}-c2`,
+              text: `深层拓展${i + 1}：注重制度建设与长期社会支持网络。`,
+              children: [],
+            },
+          ],
+        },
+      ],
+    }));
+
+    const ch = {
+      id: 'ch-dense',
+      bookId: 'b1',
+      title: '测试章节',
+      order: 0,
+      sourceFileName: 'test.opml',
+      sourceFormat: 'opml' as const,
+      blocks: [{ id: 'blk-ol', type: 'outline' as const, items }],
+      structuredNoteMd: '',
+      createdAt: 1000,
+    };
+
+    const low = runOfflineRuleHighlight('b1', ch, 'low').highlights.filter((h) => h.source === 'rule').length;
+    const med = runOfflineRuleHighlight('b1', ch, 'medium').highlights.filter((h) => h.source === 'rule').length;
+    const high = runOfflineRuleHighlight('b1', ch, 'high').highlights.filter((h) => h.source === 'rule').length;
+    expect(low).toBeGreaterThan(0);
+    expect(med).toBeGreaterThan(low);
+    expect(high).toBeGreaterThan(med);
+  });
+
+  it('wraps and toggles inline formatting markers with wrapSelectionWithFormat', () => {
+    const bold = wrapSelectionWithFormat('重点内容测试', 0, 4, getFormatWrapper({ type: 'bold' }));
+    expect(bold.nextText).toBe('**重点内容**测试');
+
+    const unbold = wrapSelectionWithFormat(bold.nextText, 2, 6, getFormatWrapper({ type: 'bold' }));
+    expect(unbold.nextText).toBe('重点内容测试');
+
+    const ul = wrapSelectionWithFormat('下划线文本', 0, 3, getFormatWrapper({ type: 'underline' }));
+    expect(ul.nextText).toBe('<u>下划线</u>文本');
+
+    const color = wrapSelectionWithFormat('朱砂重点', 0, 4, getFormatWrapper({ type: 'color', color: 'crimson' }));
+    expect(color.nextText).toBe('<span class="fmt-color-crimson">朱砂重点</span>');
+
+    const hl = wrapSelectionWithFormat('荧光标记', 0, 4, getFormatWrapper({ type: 'highlight' }));
+    expect(hl.nextText).toBe('==荧光标记==');
   });
 });

@@ -15,7 +15,7 @@ function uid(prefix: string): string {
 
 const IMMUTABLE_OUTPUT_CONTRACT = `你必须严格返回一个合法 JSON 对象（不要包裹 Markdown 代码块以外的多余解释文字），字段定义如下：
 {
-  "structuredNoteMd": "基于本节内容整理的层级化 Markdown 笔记",
+  "structuredNoteMd": "基于本节内容整理的清爽讲义风 Markdown 笔记（用 ### 分模块，用「- **核心概念**：精炼解释」与必要的二维对比表呈现，禁止照抄大段原文）",
   "highlights": [
     { "sid": "S01", "span": "可选：从该句原样截取的短重点词（留空表示整句）" }
   ],
@@ -24,7 +24,7 @@ const IMMUTABLE_OUTPUT_CONTRACT = `你必须严格返回一个合法 JSON 对象
   ]
 }
 绝对规则：
-1. 禁止在 highlights 中大段改写原文；只需提供句子编号 sid 与极短的 span 原文片段。
+1. 禁止在 highlights 中大段改写原文；只需提供句子编号 sid 与极短的 span 原文片段（大纲/思维导图节点同样带 [Sxx] 编号，请务必从中提炼核心重点）。
 2. 每次请求一次性产出整理笔记、重点和闪卡。`;
 
 /**
@@ -363,6 +363,7 @@ export async function runAiBatchForChapters(params: {
   provider: AiProviderConfig;
   database?: MemoryBookDatabase;
   caller?: ChatCaller;
+  signal?: AbortSignal;
   onProgress?: (states: ChapterRunProgress[]) => void;
 }): Promise<{
   results: Map<string, { structuredNoteMd: string; highlights: Highlight[]; flashcards: Flashcard[]; contentHash: string }>;
@@ -402,6 +403,12 @@ export async function runAiBatchForChapters(params: {
   };
 
   const processOne = async (idx: number): Promise<void> => {
+    if (params.signal?.aborted) {
+      states[idx].status = 'aborted';
+      states[idx].message = '已手动中止任务';
+      notify();
+      return;
+    }
     if (haltedByFuse) {
       states[idx].status = 'aborted';
       states[idx].message = '已触发预算熔断保护，停止后续调用';

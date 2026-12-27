@@ -6,8 +6,9 @@ import {
   Trash,
   PencilSimple,
   ListBullets,
+  HighlighterCircle,
 } from '@phosphor-icons/react';
-import type { OutlineNode } from '../../core/domain/types';
+import type { Highlight, OutlineNode } from '../../core/domain/types';
 import {
   deleteOutlineNode,
   findOutlineNode,
@@ -19,7 +20,11 @@ import {
 interface MindMapViewProps {
   rootTitle: string;
   items: OutlineNode[];
+  highlights?: Highlight[];
+  reciteMode?: boolean;
+  locked?: boolean;
   onChangeItems: (next: OutlineNode[]) => void;
+  onToggleNodeHighlight?: (nodeId: string, text: string) => void;
   onSwitchToOutline: () => void;
 }
 
@@ -50,8 +55,7 @@ function estimateNodeWidth(text: string, isRoot: boolean): number {
   for (const ch of display) {
     units += /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/.test(ch) ? 14 : 8;
   }
-  const base = Math.max(92, Math.min(280, units + (isRoot ? 40 : 28)));
-  return base;
+  return Math.max(92, Math.min(280, units + (isRoot ? 40 : 28)));
 }
 
 function truncateLabel(text: string, maxChars = 24): string {
@@ -172,13 +176,17 @@ function computeHorizontalTree(
 
 /**
  * Restrained horizontal SVG MindMap view matching Mubu interaction logic
- * (pan, zoom, collapse/expand, double-click inline edit, Enter sibling, Tab child)
- * and DESIGN.md quiet editorial styling (no drop-shadow slop, 1.25px hairlines).
+ * with direct highlight visualization, cloze masking, double-grey selection flash,
+ * pan/zoom, collapse/expand, and Enter/Tab/F2 editing.
  */
 export const MindMapView: React.FC<MindMapViewProps> = ({
   rootTitle,
   items,
+  highlights = [],
+  reciteMode = false,
+  locked = false,
   onChangeItems,
+  onToggleNodeHighlight,
   onSwitchToOutline,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -194,6 +202,9 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     return ids;
   });
   const [selectedId, setSelectedId] = useState<string | null>(items[0]?.id ?? null);
+  const [flashingId, setFlashingId] = useState<string | null>(null);
+  const [flashTick, setFlashTick] = useState(0);
+  const [revealedIds, setRevealedIds] = useState<Set<string>>(new Set());
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
   const [pan, setPan] = useState({ x: 32, y: 40 });
@@ -205,6 +216,16 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     originX: 0,
     originY: 0,
   });
+
+  const highlightedByBlock = useMemo(() => {
+    const map = new Map<string, Highlight[]>();
+    for (const h of highlights) {
+      const list = map.get(h.blockId) ?? [];
+      list.push(h);
+      map.set(h.blockId, list);
+    }
+    return map;
+  }, [highlights]);
 
   const layout = useMemo(
     () => computeHorizontalTree(rootTitle, items, collapsedIds),
@@ -236,8 +257,13 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rootTitle]);
 
+  const triggerFlash = (nodeId: string) => {
+    setFlashingId(nodeId);
+    setFlashTick((t) => t + 1);
+  };
+
   const beginEdit = (nodeId: string) => {
-    if (nodeId === '__root__') return;
+    if (locked || reciteMode || nodeId === '__root__') return;
     const found = findOutlineNode(items, nodeId);
     if (!found) return;
     setSelectedId(nodeId);
@@ -252,6 +278,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   };
 
   const addSibling = () => {
+    if (locked || reciteMode) return;
     if (!selectedId || selectedId === '__root__') {
       const id = `on-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
       onChangeItems([...items, { id, text: '', children: [] }]);
@@ -268,6 +295,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   };
 
   const addChild = () => {
+    if (locked || reciteMode) return;
     if (!selectedId || selectedId === '__root__') {
       addSibling();
       return;
@@ -285,7 +313,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
   };
 
   const removeSelected = () => {
-    if (!selectedId || selectedId === '__root__') return;
+    if (locked || reciteMode || !selectedId || selectedId === '__root__') return;
     const { next, focusId } = deleteOutlineNode(items, selectedId);
     onChangeItems(next);
     setSelectedId(focusId);
@@ -294,7 +322,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (editingId) return;
+      if (editingId || locked || reciteMode) return;
       const target = e.target as HTMLElement | null;
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
       if (!selectedId) return;
@@ -324,6 +352,9 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       return next;
     });
   };
+
+  const selectedNode = selectedId && selectedId !== '__root__' ? findOutlineNode(items, selectedId)?.node : null;
+  const selectedHasHl = selectedId ? (highlightedByBlock.get(selectedId)?.length ?? 0) > 0 : false;
 
   return (
     <div
@@ -360,7 +391,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
       style={{
         height: 'min(72vh, 640px)',
         background: 'var(--bg-surface)',
-        border: '0.5px solid var(--hairline)',
+        border: '1px solid var(--hairline)',
       }}
     >
       <svg
@@ -372,7 +403,6 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
         style={{ touchAction: 'none' }}
       >
         <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
-          {/* Smooth horizontal cubic Bezier connectors */}
           {layout.edges.map((edge, idx) => {
             const mx = edge.fromX + (edge.toX - edge.fromX) * 0.5;
             const d = `M ${edge.fromX} ${edge.fromY} C ${mx} ${edge.fromY}, ${mx} ${edge.toY}, ${edge.toX} ${edge.toY}`;
@@ -391,15 +421,29 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
           {layout.nodes.map((node) => {
             const isSelected = selectedId === node.id;
             const isEditing = editingId === node.id;
+            const isFlashing = flashingId === node.id;
+            const nodeHls = highlightedByBlock.get(node.id) ?? [];
+            const hasHl = nodeHls.length > 0;
+            const isMasked = reciteMode && hasHl && !revealedIds.has(node.id);
             const r = node.isRoot ? 10 : 8;
+
             return (
               <g
-                key={node.id}
+                key={isFlashing ? `${node.id}-f-${flashTick}` : node.id}
                 data-node="true"
                 transform={`translate(${node.x}, ${node.y})`}
                 onClick={(e) => {
                   e.stopPropagation();
                   setSelectedId(node.id);
+                  triggerFlash(node.id);
+                  if (reciteMode && hasHl) {
+                    setRevealedIds((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(node.id)) next.delete(node.id);
+                      else next.add(node.id);
+                      return next;
+                    });
+                  }
                 }}
                 onDoubleClick={(e) => {
                   e.stopPropagation();
@@ -413,22 +457,43 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                   width={node.width}
                   height={node.height}
                   rx={r}
+                  className={isFlashing ? 'animate-node-flash' : undefined}
                   fill={
                     node.isRoot
                       ? 'var(--accent)'
-                      : isSelected
-                        ? 'var(--accent-soft)'
-                        : 'var(--bg-canvas)'
+                      : isMasked
+                        ? 'var(--cloze-bg)'
+                        : hasHl
+                          ? 'var(--hl-import-bg)'
+                          : isSelected
+                            ? 'var(--accent-soft)'
+                            : 'var(--bg-canvas)'
                   }
                   stroke={
                     isSelected
                       ? 'var(--accent)'
-                      : node.isRoot
-                        ? 'var(--accent)'
-                        : 'var(--hairline)'
+                      : isMasked
+                        ? 'var(--cloze-border)'
+                        : hasHl
+                          ? 'var(--hl-import-line)'
+                          : node.isRoot
+                            ? 'var(--accent)'
+                            : 'var(--hairline)'
                   }
                   strokeWidth={isSelected ? 1.5 : 1}
                 />
+
+                {/* Restrained left accent marker for highlighted nodes */}
+                {!node.isRoot && hasHl && (
+                  <rect
+                    x={3}
+                    y={8}
+                    width={3}
+                    height={node.height - 16}
+                    rx={1.5}
+                    fill={nodeHls[0]?.source === 'ai' ? 'var(--hl-ai-line)' : nodeHls[0]?.source === 'rule' ? 'var(--hl-rule-line)' : 'var(--hl-import-line)'}
+                  />
+                )}
 
                 {!isEditing && (
                   <text
@@ -438,12 +503,16 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                     style={{
                       fontSize: node.isRoot ? '15px' : '13px',
                       fontWeight: node.isRoot || node.depth === 1 ? 600 : 400,
-                      fill: node.isRoot ? 'var(--accent-ink)' : 'var(--ink-primary)',
+                      fill: isMasked
+                        ? 'var(--ink-secondary)'
+                        : node.isRoot
+                          ? 'var(--accent-ink)'
+                          : 'var(--ink-primary)',
                       fontFamily: 'var(--font-sans)',
                       pointerEvents: 'none',
                     }}
                   >
-                    {truncateLabel(node.text, node.isRoot ? 18 : 22)}
+                    {isMasked ? '点击显隐重点' : truncateLabel(node.text, node.isRoot ? 18 : 22)}
                   </text>
                 )}
 
@@ -511,7 +580,6 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
         </g>
       </svg>
 
-      {/* Top-left switch back to outline */}
       <button
         type="button"
         onClick={onSwitchToOutline}
@@ -522,34 +590,49 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
         <span>返回大纲</span>
       </button>
 
-      {/* Bottom floating Mubu-style node action + zoom toolbar */}
       <div
         className="liquid-glass absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1 px-2 h-10 rounded-full max-w-[96%] overflow-x-auto no-scrollbar"
         style={{ fontFamily: 'var(--font-sans)', fontSize: '13px' }}
       >
-        <button
-          type="button"
-          onClick={addSibling}
-          className="px-2.5 h-8 rounded-full border-0 bg-transparent cursor-pointer whitespace-nowrap"
-          style={{ color: 'var(--ink-primary)' }}
-          title="新增同级节点（Enter）"
-        >
-          + 同级
-        </button>
-        <button
-          type="button"
-          onClick={addChild}
-          className="px-2.5 h-8 rounded-full border-0 bg-transparent cursor-pointer whitespace-nowrap"
-          style={{ color: 'var(--accent)', fontWeight: 500 }}
-          title="新增子节点（Tab）"
-        >
-          + 子节点
-        </button>
-        {selectedId && selectedId !== '__root__' && (
+        {!locked && !reciteMode && (
           <>
             <button
               type="button"
-              onClick={() => beginEdit(selectedId)}
+              onClick={addSibling}
+              className="px-2.5 h-8 rounded-full border-0 bg-transparent cursor-pointer whitespace-nowrap"
+              style={{ color: 'var(--ink-primary)' }}
+              title="新增同级节点（Enter）"
+            >
+              + 同级
+            </button>
+            <button
+              type="button"
+              onClick={addChild}
+              className="px-2.5 h-8 rounded-full border-0 bg-transparent cursor-pointer whitespace-nowrap"
+              style={{ color: 'var(--accent)', fontWeight: 500 }}
+              title="新增子节点（Tab）"
+            >
+              + 子节点
+            </button>
+          </>
+        )}
+        {selectedNode && onToggleNodeHighlight && (
+          <button
+            type="button"
+            onClick={() => onToggleNodeHighlight(selectedNode.id, selectedNode.text)}
+            className="inline-flex items-center gap-1 px-2.5 h-8 rounded-full border-0 bg-transparent cursor-pointer whitespace-nowrap"
+            style={{ color: selectedHasHl ? 'var(--hl-import-line)' : 'var(--ink-secondary)' }}
+            title={selectedHasHl ? '取消节点重点' : '设为重点'}
+          >
+            <HighlighterCircle size={15} weight={selectedHasHl ? 'fill' : 'regular'} />
+            <span>{selectedHasHl ? '取消重点' : '设为重点'}</span>
+          </button>
+        )}
+        {selectedNode && !locked && !reciteMode && (
+          <>
+            <button
+              type="button"
+              onClick={() => beginEdit(selectedNode.id)}
               aria-label="编辑节点"
               className="w-8 h-8 rounded-full border-0 bg-transparent cursor-pointer flex items-center justify-center shrink-0"
               style={{ color: 'var(--ink-secondary)' }}

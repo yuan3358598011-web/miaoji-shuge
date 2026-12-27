@@ -497,12 +497,85 @@ export const App: React.FC = () => {
 
   const handleUpdateChapter = useCallback(
     async (chapter: Chapter) => {
+      // Zero-lag save: update only this chapter in memory and IndexedDB (never reloadAll!)
+      setChapters((prev) => prev.map((c) => (c.id === chapter.id ? chapter : c)));
       await db.chapters.put(chapter);
-      const b = await db.books.get(chapter.bookId);
-      if (b) {
-        await db.books.put({ ...b, updatedAt: Date.now() });
+    },
+    []
+  );
+
+  const handleSplitBookChaptersByDepth2 = useCallback(
+    async (bookId: string): Promise<number> => {
+      const bookChapters = (await db.chapters.where('bookId').equals(bookId).toArray()).sort(
+        (a, b) => a.order - b.order
+      );
+      const now = Date.now();
+      const newChapters: Chapter[] = [];
+      const chapterIdRemap = new Map<string, string>(); // blockId/nodeId -> newChapterId
+      let order = 0;
+
+      const collectNodeIds = (nodes: Array<{ id: string; children: any[] }>, newChId: string) => {
+        for (const n of nodes) {
+          chapterIdRemap.set(n.id, newChId);
+          if (n.children?.length) collectNodeIds(n.children, newChId);
+        }
+      };
+
+      for (const ch of bookChapters) {
+        const outlineBlk = ch.blocks.find((b) => b.type === 'outline');
+        if (!outlineBlk || outlineBlk.type !== 'outline' || outlineBlk.items.length === 0) {
+          newChapters.push({ ...ch, order: order++ });
+          continue;
+        }
+        // Only split if there are multiple level-1 nodes with children
+        const splittable = outlineBlk.items.filter((n) => n.children.length > 0);
+        if (splittable.length <= 1 && outlineBlk.items.length <= 1) {
+          newChapters.push({ ...ch, order: order++ });
+          continue;
+        }
+        for (const node of outlineBlk.items) {
+          const newChId = `ch-${now}-${order}-${Math.random().toString(36).slice(2, 6)}`;
+          const newTitle = `${ch.title} · ${node.text.trim() || `第 ${order + 1} 节`}`;
+          const children = node.children.length > 0 ? node.children : [];
+          collectNodeIds([node, ...children], newChId);
+          const blocks: Chapter['blocks'] = [
+            { id: `blk-${now}-${order}-h`, type: 'heading', level: 2, text: newTitle },
+            ...(node.note ? [{ id: `blk-${now}-${order}-n`, type: 'paragraph' as const, text: node.note }] : []),
+            ...(children.length > 0 ? [{ id: `blk-${now}-${order}-ol`, type: 'outline' as const, items: children }] : []),
+          ];
+          newChapters.push({
+            id: newChId,
+            bookId,
+            title: newTitle,
+            order: order++,
+            sourceFileName: ch.sourceFileName,
+            sourceFormat: ch.sourceFormat,
+            blocks,
+            structuredNoteMd: serializeOutlineToMarkdown(children, newTitle),
+            createdAt: now,
+          });
+        }
       }
+
+      if (newChapters.length <= bookChapters.length) return bookChapters.length;
+
+      const existingHighlights = await db.highlights.where('bookId').equals(bookId).toArray();
+      const remappedHighlights = existingHighlights
+        .map((h) => {
+          const nextChId = chapterIdRemap.get(h.blockId);
+          return nextChId ? { ...h, chapterId: nextChId } : h;
+        });
+
+      await db.transaction('rw', [db.chapters, db.highlights], async () => {
+        await db.chapters.where('bookId').equals(bookId).delete();
+        await db.chapters.bulkPut(newChapters);
+        if (remappedHighlights.length > 0) {
+          await db.highlights.bulkPut(remappedHighlights);
+        }
+      });
+      await refreshBookCounts(bookId, db);
       await reloadAll();
+      return newChapters.length;
     },
     [reloadAll]
   );
@@ -594,22 +667,37 @@ export const App: React.FC = () => {
   );
 
   const handleRunRuleHighlight = useCallback(
-    async (chapter: Chapter, density: HighlightDensity) => {
-      const existing = await db.highlights.where('chapterId').equals(chapter.id).toArray();
-      const existingIds = new Set(existing.map((h) => h.id));
-      const res = runOfflineRuleHighlight(chapter.bookId, chapter, density, existing);
-      const newHighlights = res.highlights.filter((h) => !existingIds.has(h.id));
+    async (chapter: Chapter, density: HighlightDensity): Promise<{ addedCount: number }> => {
+      // Clear previous rule-generated highlights so low/medium/high visibly produce distinct results
+      const existingAll = await db.highlights.where('chapterId').equals(chapter.id).toArray();
+      const oldRuleIds = existingAll.filter((h) => h.source === 'rule').map((h) => h.id);
+      if (oldRuleIds.length > 0) {
+        await db.highlights.bulkDelete(oldRuleIds);
+        const oldCardIds = await db.flashcards
+          .where('chapterId')
+          .equals(chapter.id)
+          .filter((fc) => Boolean(fc.highlightId && oldRuleIds.includes(fc.highlightId)))
+          .primaryKeys();
+        if (oldCardIds.length > 0) await db.flashcards.bulkDelete(oldCardIds);
+      }
+
+      const keptHighlights = existingAll.filter((h) => h.source !== 'rule');
+      const keptIds = new Set(keptHighlights.map((h) => h.id));
+      const res = runOfflineRuleHighlight(chapter.bookId, chapter, density, keptHighlights);
+      const newHighlights = res.highlights.filter((h) => !keptIds.has(h.id));
+
       if (newHighlights.length > 0) {
         await db.highlights.bulkPut(newHighlights);
       }
       if (res.flashcards.length > 0) {
         await db.flashcards.bulkPut(res.flashcards);
       }
-      if (!chapter.structuredNoteMd.trim() && res.structuredNoteMd.trim()) {
+      if (res.structuredNoteMd.trim()) {
         await db.chapters.put({ ...chapter, structuredNoteMd: res.structuredNoteMd });
       }
       await refreshBookCounts(chapter.bookId, db);
       await reloadAll();
+      return { addedCount: newHighlights.length };
     },
     [reloadAll]
   );
@@ -618,7 +706,8 @@ export const App: React.FC = () => {
     async (
       targetChapters: Chapter[],
       skill: SkillPackage,
-      onProgress: (states: ChapterRunProgress[]) => void
+      onProgress: (states: ChapterRunProgress[]) => void,
+      signal?: AbortSignal
     ) => {
       if (!activeProvider) {
         throw new Error('请先在「我的」页面配置 AI 模型引擎');
@@ -628,6 +717,7 @@ export const App: React.FC = () => {
         chapters: targetChapters,
         skill,
         provider: activeProvider,
+        signal,
         onProgress,
       });
       for (const [chapterId, item] of res.results.entries()) {
@@ -835,6 +925,7 @@ export const App: React.FC = () => {
           onCreateChapter={handleCreateChapter}
           onDeleteChapter={handleDeleteChapter}
           onMoveChapter={handleMoveChapter}
+          onSplitChaptersByDepth2={handleSplitBookChaptersByDepth2}
           onRecordStudySeconds={(bId, mode, sec) =>
             void handleRecordStudySeconds(bId, mode, sec)
           }

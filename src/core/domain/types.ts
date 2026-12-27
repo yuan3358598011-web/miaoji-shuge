@@ -198,6 +198,7 @@ export interface AppSettings {
   readerFontFamily: 'serif' | 'sans';
   readerFontSize: number;
   highlightDensity: HighlightDensity;
+  editorLocked?: boolean;
   activeSkillId: string;
   mubuShareProxy?: string;
   mubuToken?: string;
@@ -227,6 +228,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   readerFontFamily: 'serif',
   readerFontSize: 18,
   highlightDensity: 'medium',
+  editorLocked: false,
   activeSkillId: 'skill-general-textbook',
   obsidianRestUrl: 'http://127.0.0.1:27123',
   bentoLayout: DEFAULT_BENTO_LAYOUT,
