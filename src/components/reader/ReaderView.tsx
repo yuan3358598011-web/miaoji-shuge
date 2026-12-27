@@ -36,7 +36,7 @@ import type {
 import { OutlineTreeBlock, type ActiveOutlineEditorRef } from './OutlineTreeBlock';
 import { MindMapView } from './MindMapView';
 import { FormattingToolbar, type InlineFormatAction } from './FormattingToolbar';
-import { getFormatWrapper, renderRichInlineTokens, wrapSelectionWithFormat } from './RichTextInline';
+import { getFormatWrapper, renderRichInlineTokens, stripInlineFormatting, wrapSelectionWithFormat } from './RichTextInline';
 import {
   createOutlineNodeId,
   extractEditableOutlineFromMarkdown,
@@ -453,10 +453,40 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
     const editor = activeOutlineEditorRef.current;
     if (!editor) return;
+
+    if (action.type === 'addChild') { editor.addChild(); return; }
+    if (action.type === 'indent') { editor.indent(); return; }
+    if (action.type === 'outdent') { editor.outdent(); return; }
+    if (action.type === 'toggleNote') { editor.toggleNote(); return; }
+    if (action.type === 'toggleTodo') { editor.toggleTodo(); return; }
+    if (action.type === 'duplicateNode') { editor.duplicateNode(); return; }
+    if (action.type === 'deleteNode') { editor.deleteNode(); return; }
+    if (action.type === 'undo') { editor.undo(); return; }
+    if (action.type === 'redo') { editor.redo(); return; }
+
     const { textarea, getText, setText, nodeId } = editor;
     const current = getText();
     const start = textarea.selectionStart ?? current.length;
     const end = textarea.selectionEnd ?? current.length;
+
+    if (action.type === 'clearFormat') {
+      if (end > start) {
+        const cleaned = stripInlineFormatting(current.slice(start, end));
+        setText(current.slice(0, start) + cleaned + current.slice(end), start, start + cleaned.length);
+      } else {
+        const cleaned = stripInlineFormatting(current);
+        setText(cleaned, cleaned.length, cleaned.length);
+      }
+      return;
+    }
+
+    if (action.type === 'insertTag') {
+      const insert = start > 0 && !/\s/.test(current[start - 1]) ? ' #标签' : '#标签';
+      const next = current.slice(0, start) + insert + current.slice(end);
+      setText(next, start + insert.length - 2, start + insert.length);
+      return;
+    }
+
     const wrapper = getFormatWrapper(action);
     if (!wrapper.prefix && !wrapper.suffix) return;
     const res = wrapSelectionWithFormat(current, start, end, wrapper);
@@ -1402,10 +1432,14 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           const sel = window.getSelection()?.toString().trim();
           if (!sel) setChromeVisible((v) => !v);
         }}
-        className={`reader-prose mx-auto px-6 ${editMode && noteViewStyle !== 'mindmap' ? 'pt-32' : 'pt-20'} pb-36 ${
+        className={`reader-prose mx-auto px-6 ${editMode && noteViewStyle !== 'mindmap' ? 'pt-40' : 'pt-20'} pb-36 ${
           viewMode === 'split' || noteViewStyle === 'mindmap' ? 'max-w-[1160px]' : 'max-w-[700px]'
         } ${settings.readerFontFamily === 'serif' ? 'font-serif-editorial' : ''}`}
-        style={{ fontSize: `${settings.readerFontSize}px`, color: 'var(--ink-primary)', transition: 'none' }}
+        style={{
+          fontSize: `${settings.readerFontSize}px`,
+          color: 'var(--ink-primary)',
+          transition: 'padding-top 300ms var(--ease-damped)',
+        }}
       >
         {activeChapter && (
           <div

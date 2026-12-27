@@ -607,9 +607,70 @@ button:not(:disabled):not(.no-press-scale):active {
 .fmt-lg { font-size: 1.15em; font-weight: 600; }
 .fmt-u  { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
 .fmt-s  { text-decoration: line-through; opacity: 0.72; }
+.fmt-i  { font-style: italic; }
+.fmt-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; padding: 0 3px; border-radius: 3px; background: var(--bg-subtle); }
+.fmt-tag { color: var(--accent); font-size: 0.92em; font-weight: 500; }
 .fmt-color-teal    { color: var(--fmt-teal); }
 .fmt-color-crimson { color: var(--fmt-crimson); }
 .fmt-color-amber   { color: var(--fmt-amber); }
+
+/* Animated collapsible formatting toolbar (damped pop on lock/unlock) */
+.toolbar-collapse-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translateY(-6px) scale(0.985);
+  pointer-events: none;
+  transition:
+    grid-template-rows 320ms var(--ease-damped),
+    opacity 220ms ease,
+    transform 320ms var(--ease-spring);
+}
+.toolbar-collapse-wrap[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+.toolbar-collapse-inner {
+  overflow: hidden;
+}
+
+/* Smooth outline branch expand/collapse animation */
+.outline-children-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 280ms var(--ease-damped),
+    opacity 200ms ease;
+}
+.outline-children-wrap[data-expanded="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.outline-children-inner {
+  overflow: hidden;
+}
+
+/* Smooth MindMap node & edge transitions when expanding/collapsing children */
+@keyframes mm-node-pop {
+  from {
+    opacity: 0;
+    filter: blur(0);
+  }
+  to {
+    opacity: 1;
+  }
+}
+.mindmap-node-anim {
+  transition: transform 340ms var(--ease-damped), opacity 220ms ease;
+  animation: mm-node-pop 260ms var(--ease-damped) both;
+}
+.mindmap-edge-anim {
+  transition: d 340ms var(--ease-damped), opacity 220ms ease;
+  animation: mm-node-pop 260ms var(--ease-damped) both;
+}
 
 /* Google Play-style circular progress ring spin */
 @keyframes ring-spin {

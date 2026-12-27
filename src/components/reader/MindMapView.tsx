@@ -405,6 +405,7 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
               <path
                 key={idx}
                 d={d}
+                className="mindmap-edge-anim"
                 fill="none"
                 stroke="var(--ink-tertiary)"
                 strokeOpacity={0.45}
@@ -425,7 +426,11 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
               <g
                 key={node.id}
                 data-node="true"
-                transform={`translate(${node.x}, ${node.y})`}
+                className="mindmap-node-anim"
+                style={{
+                  transform: `translate(${node.x}px, ${node.y}px)`,
+                  cursor: 'pointer',
+                }}
                 onClick={(e) => {
                   e.stopPropagation();
                   setSelectedId(node.id);
@@ -443,7 +448,6 @@ export const MindMapView: React.FC<MindMapViewProps> = ({
                   e.stopPropagation();
                   beginEdit(node.id);
                 }}
-                style={{ cursor: 'pointer' }}
               >
                 <rect
                   x={0}

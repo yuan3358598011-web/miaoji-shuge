@@ -2,23 +2,38 @@ import React from 'react';
 import type { InlineFormatAction } from './FormattingToolbar';
 
 export function getFormatWrapper(
-  action: Exclude<InlineFormatAction, { type: 'insertTable' }>
+  action: Extract<InlineFormatAction, { type: 'bold' | 'italic' | 'underline' | 'strike' | 'highlight' | 'code' | 'size' | 'color' }>
 ): { prefix: string; suffix: string } {
   switch (action.type) {
     case 'bold':
       return { prefix: '**', suffix: '**' };
+    case 'italic':
+      return { prefix: '*', suffix: '*' };
     case 'underline':
       return { prefix: '<u>', suffix: '</u>' };
     case 'strike':
       return { prefix: '~~', suffix: '~~' };
     case 'highlight':
       return { prefix: '==', suffix: '==' };
+    case 'code':
+      return { prefix: '`', suffix: '`' };
     case 'size':
       return { prefix: `<span class="fmt-${action.size}">`, suffix: '</span>' };
     case 'color':
       if (action.color === 'default') return { prefix: '', suffix: '' };
       return { prefix: `<span class="fmt-color-${action.color}">`, suffix: '</span>' };
   }
+}
+
+export function stripInlineFormatting(text: string): string {
+  return text
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+    .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1$2')
+    .replace(/~~([^~\n]+)~~/g, '$1')
+    .replace(/==([^=\n]+)==/g, '$1')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/<\/?u>/g, '')
+    .replace(/<span class="fmt-[a-z0-9-\s]+">([\s\S]*?)<\/span>/g, '$1');
 }
 
 /**
@@ -71,9 +86,8 @@ export function wrapSelectionWithFormat(
 }
 
 /**
- * Render inline rich Markdown tokens (`**bold**`, `~~strike~~`, `<u>u</u>`,
- * `<span class="fmt-...">...</span>`, `[[wikilink]]`) as true inline React nodes
- * without breaking line flow or stranding trailing punctuation.
+ * Render inline rich Markdown tokens (`**bold**`, `*italic*`, `~~strike~~`, `<u>u</u>`,
+ * `` `code` ``, `<span class="fmt-...">...</span>`, `#tag`, `[[wikilink]]`) as true inline React nodes.
  */
 export function renderRichInlineTokens(text: string, keyPrefix = 'ri'): React.ReactNode {
   if (!text) return null;
@@ -83,7 +97,7 @@ export function renderRichInlineTokens(text: string, keyPrefix = 'ri'): React.Re
   );
 
   const tokenRe =
-    /(\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|<u>([\s\S]*?)<\/u>|<span class="(fmt-[a-z0-9-\s]+)">([\s\S]*?)<\/span>)/g;
+    /(\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|<u>([\s\S]*?)<\/u>|`([^`\n]+)`|<span class="(fmt-[a-z0-9-\s]+)">([\s\S]*?)<\/span>|\*([^*\n]+)\*|(#[\u4e00-\u9fffA-Za-z0-9_-]{1,20}))/g;
 
   const nodes: React.ReactNode[] = [];
   let cursor = 0;
@@ -101,8 +115,14 @@ export function renderRichInlineTokens(text: string, keyPrefix = 'ri'): React.Re
       nodes.push(<span key={key} className="fmt-s">{match[3]}</span>);
     } else if (match[4] !== undefined) {
       nodes.push(<span key={key} className="fmt-u">{match[4]}</span>);
-    } else if (match[5] !== undefined && match[6] !== undefined) {
-      nodes.push(<span key={key} className={match[5]}>{match[6]}</span>);
+    } else if (match[5] !== undefined) {
+      nodes.push(<code key={key} className="fmt-code">{match[5]}</code>);
+    } else if (match[6] !== undefined && match[7] !== undefined) {
+      nodes.push(<span key={key} className={match[6]}>{match[7]}</span>);
+    } else if (match[8] !== undefined) {
+      nodes.push(<em key={key} className="fmt-i">{match[8]}</em>);
+    } else if (match[9] !== undefined) {
+      nodes.push(<span key={key} className="fmt-tag">{match[9]}</span>);
     }
     cursor = match.index + match[0].length;
   }

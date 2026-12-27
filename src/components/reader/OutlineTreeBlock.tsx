@@ -2,11 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CaretDown,
   CaretRight,
-  NotePencil,
   Plus,
-  Trash,
-  ArrowElbowDownRight,
-  ArrowBendUpLeft,
   TreeStructure,
 } from '@phosphor-icons/react';
 import type { OutlineNode } from '../../core/domain/types';
@@ -27,6 +23,15 @@ export interface ActiveOutlineEditorRef {
   textarea: HTMLTextAreaElement;
   getText: () => string;
   setText: (next: string, selStart?: number, selEnd?: number) => void;
+  addChild: () => void;
+  indent: () => void;
+  outdent: () => void;
+  toggleNote: () => void;
+  toggleTodo: () => void;
+  duplicateNode: () => void;
+  deleteNode: () => void;
+  undo: () => void;
+  redo: () => void;
 }
 
 interface OutlineTreeBlockProps {
@@ -69,6 +74,17 @@ const InlineNodeTextarea: React.FC<{
   onCommitText: (text: string) => void;
   onStructuralKey: (e: React.KeyboardEvent<HTMLTextAreaElement>, currentText: string) => void;
   onRegisterEditor?: (editor: ActiveOutlineEditorRef | null) => void;
+  nodeActions: {
+    addChild: () => void;
+    indent: () => void;
+    outdent: () => void;
+    toggleNote: () => void;
+    toggleTodo: () => void;
+    duplicateNode: () => void;
+    deleteNode: () => void;
+    undo: () => void;
+    redo: () => void;
+  };
   onBlurRow: (finalText: string) => void;
 }> = ({
   nodeId,
@@ -77,6 +93,7 @@ const InlineNodeTextarea: React.FC<{
   onCommitText,
   onStructuralKey,
   onRegisterEditor,
+  nodeActions,
   onBlurRow,
 }) => {
   const [draft, setDraft] = useState(initialText);
@@ -85,6 +102,8 @@ const InlineNodeTextarea: React.FC<{
   const flushTimerRef = useRef<number | null>(null);
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  const actionsRef = useRef(nodeActions);
+  actionsRef.current = nodeActions;
 
   const autoSize = (el: HTMLTextAreaElement) => {
     el.style.height = 'auto';
@@ -121,6 +140,15 @@ const InlineNodeTextarea: React.FC<{
           }
         });
       },
+      addChild: () => actionsRef.current.addChild(),
+      indent: () => actionsRef.current.indent(),
+      outdent: () => actionsRef.current.outdent(),
+      toggleNote: () => actionsRef.current.toggleNote(),
+      toggleTodo: () => actionsRef.current.toggleTodo(),
+      duplicateNode: () => actionsRef.current.duplicateNode(),
+      deleteNode: () => actionsRef.current.deleteNode(),
+      undo: () => actionsRef.current.undo(),
+      redo: () => actionsRef.current.redo(),
     };
     onRegisterEditor?.(api);
     return () => {
@@ -219,6 +247,10 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const noteInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const undoStackRef = useRef<OutlineNode[][]>([]);
+  const redoStackRef = useRef<OutlineNode[][]>([]);
 
   useEffect(() => {
     if (expandSignal > 0) setCollapsedIds(new Set());
@@ -234,8 +266,6 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
       noteInputRef.current.focus();
     }
   }, [editingNoteId]);
-
-  const triggerFlash = (_id: string) => {};
 
   const focusedLookup = useMemo(
     () => (focusedRootId ? findOutlineNode(items, focusedRootId) : null),
@@ -259,8 +289,39 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
   const expandAll = () => setCollapsedIds(new Set());
   const collapseToDepthTwo = () => setCollapsedIds(collectCollapsibleIds(items, 2));
 
-  const commit = (next: OutlineNode[]) => {
+  const commit = (next: OutlineNode[], recordHistory = true) => {
+    if (recordHistory) {
+      undoStackRef.current.push(itemsRef.current);
+      if (undoStackRef.current.length > 40) undoStackRef.current.shift();
+      redoStackRef.current = [];
+    }
     onChangeItems?.(next);
+  };
+
+  const handleUndo = () => {
+    const prev = undoStackRef.current.pop();
+    if (!prev) return;
+    redoStackRef.current.push(itemsRef.current);
+    onChangeItems?.(prev);
+  };
+
+  const handleRedo = () => {
+    const next = redoStackRef.current.pop();
+    if (!next) return;
+    undoStackRef.current.push(itemsRef.current);
+    onChangeItems?.(next);
+  };
+
+  const toggleTodoOnNode = (nodeId: string, currentText?: string) => {
+    const base = currentText !== undefined ? updateOutlineNodeText(itemsRef.current, nodeId, currentText) : itemsRef.current;
+    const found = findOutlineNode(base, nodeId);
+    if (!found) return;
+    const t = found.node.text;
+    let nextText: string;
+    if (/^\[x\]\s/i.test(t)) nextText = t.replace(/^\[x\]\s/i, '');
+    else if (/^\[\s?\]\s/.test(t)) nextText = t.replace(/^\[\s?\]\s/, '[x] ');
+    else nextText = `[ ] ${t}`;
+    commit(updateOutlineNodeText(base, nodeId, nextText));
   };
 
   const handleStructuralKey = (
@@ -270,13 +331,47 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
   ) => {
     if (!editable || !onChangeItems) return;
 
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+      e.preventDefault();
+      handleUndo();
+      return;
+    }
+
+    if ((e.ctrlKey || e.metaKey) && ((e.key.toLowerCase() === 'z' && e.shiftKey) || e.key.toLowerCase() === 'y')) {
+      e.preventDefault();
+      handleRedo();
+      return;
+    }
+
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+      e.preventDefault();
+      const updated = currentText !== node.text ? updateOutlineNodeText(items, node.id, currentText) : items;
+      const { next, newId } = insertOutlineSiblingAfter(updated, node.id, currentText);
+      commit(next);
+      setEditingId(newId);
+      return;
+    }
+
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      const updated = currentText !== node.text ? updateOutlineNodeText(items, node.id, currentText) : items;
+      const { next, newId } = insertOutlineChild(updated, node.id, '');
+      commit(next);
+      setCollapsedIds((prev) => {
+        const c = new Set(prev);
+        c.delete(node.id);
+        return c;
+      });
+      setEditingId(newId);
+      return;
+    }
+
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       const updated = currentText !== node.text ? updateOutlineNodeText(items, node.id, currentText) : items;
       const { next, newId } = insertOutlineSiblingAfter(updated, node.id, '');
       commit(next);
       setEditingId(newId);
-      triggerFlash(newId);
       return;
     }
 
@@ -307,7 +402,6 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
       const { next, focusId } = deleteOutlineNode(items, node.id);
       commit(next);
       setEditingId(focusId);
-      if (focusId) triggerFlash(focusId);
       return;
     }
 
@@ -383,14 +477,50 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
                 isTopBranch={isTopBranch}
                 onCommitText={(val) => {
                   if (val !== node.text) {
-                    commit(updateOutlineNodeText(items, node.id, val));
+                    commit(updateOutlineNodeText(itemsRef.current, node.id, val));
                   }
                 }}
                 onStructuralKey={(e, val) => handleStructuralKey(e, node, val)}
                 onRegisterEditor={onActiveEditorChange}
+                nodeActions={{
+                  addChild: () => {
+                    const { next, newId } = insertOutlineChild(itemsRef.current, node.id, '');
+                    commit(next);
+                    setCollapsedIds((prev) => {
+                      const c = new Set(prev);
+                      c.delete(node.id);
+                      return c;
+                    });
+                    setEditingId(newId);
+                  },
+                  indent: () => {
+                    const next = indentOutlineNode(itemsRef.current, node.id);
+                    if (next !== itemsRef.current) commit(next);
+                  },
+                  outdent: () => {
+                    const next = outdentOutlineNode(itemsRef.current, node.id);
+                    if (next !== itemsRef.current) commit(next);
+                  },
+                  toggleNote: () => setEditingNoteId((cur) => (cur === node.id ? null : node.id)),
+                  toggleTodo: () => toggleTodoOnNode(node.id),
+                  duplicateNode: () => {
+                    const found = findOutlineNode(itemsRef.current, node.id);
+                    if (!found) return;
+                    const { next, newId } = insertOutlineSiblingAfter(itemsRef.current, node.id, found.node.text);
+                    commit(next);
+                    setEditingId(newId);
+                  },
+                  deleteNode: () => {
+                    const { next, focusId } = deleteOutlineNode(itemsRef.current, node.id);
+                    commit(next);
+                    setEditingId(focusId);
+                  },
+                  undo: handleUndo,
+                  redo: handleRedo,
+                }}
                 onBlurRow={(val) => {
                   if (val !== node.text) {
-                    commit(updateOutlineNodeText(items, node.id, val));
+                    commit(updateOutlineNodeText(itemsRef.current, node.id, val));
                   }
                   setEditingId((cur) => (cur === node.id ? null : cur));
                 }}
@@ -401,9 +531,8 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
                   if (!editable) return;
                   const sel = window.getSelection()?.toString().trim();
                   if (sel) return;
-                  if ((e.target as HTMLElement).closest('[role="button"], button')) return;
+                  if ((e.target as HTMLElement).closest('[role="button"], button, input[type="checkbox"]')) return;
                   e.stopPropagation();
-                  triggerFlash(node.id);
                   setEditingId(node.id);
                 }}
                 onMouseUp={() => onMouseUpText?.(node.id, node.text)}
@@ -413,7 +542,30 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
                   color: node.text ? 'var(--ink-primary)' : 'var(--ink-tertiary)',
                 }}
               >
-                {node.text ? renderText(node.id, node.text) : '点击输入内容…'}
+                {(() => {
+                  const todoMatch = /^\[([ xX]?)\]\s([\s\S]*)$/.exec(node.text);
+                  if (!todoMatch) {
+                    return node.text ? renderText(node.id, node.text) : '点击输入内容…';
+                  }
+                  const checked = todoMatch[1].toLowerCase() === 'x';
+                  return (
+                    <span className="inline-flex items-start gap-2">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          e.stopPropagation();
+                          const nextPrefix = e.target.checked ? '[x] ' : '[ ] ';
+                          commit(updateOutlineNodeText(itemsRef.current, node.id, `${nextPrefix}${todoMatch[2]}`));
+                        }}
+                        className="mt-[5px] accent-[var(--accent)] cursor-pointer shrink-0"
+                      />
+                      <span style={{ textDecoration: checked ? 'line-through' : 'none', opacity: checked ? 0.6 : 1 }}>
+                        {renderText(node.id, todoMatch[2])}
+                      </span>
+                    </span>
+                  );
+                })()}
                 {isCollapsed && (
                   <button
                     type="button"
@@ -437,7 +589,7 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
                 value={node.note ?? ''}
                 rows={2}
                 placeholder="添加备注或解释说明（留空保存即清除）"
-                onChange={(e) => commit(updateOutlineNodeNote(items, node.id, e.target.value))}
+                onChange={(e) => commit(updateOutlineNodeNote(itemsRef.current, node.id, e.target.value))}
                 onKeyDown={(e) => {
                   if (e.key === 'Escape') setEditingNoteId(null);
                 }}
@@ -463,84 +615,21 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
                 {node.note}
               </div>
             ) : null}
-
-            {editable && (isEditing || isEditingNote) && (
-              <div
-                className="flex items-center gap-3 mt-1 pb-0.5"
-                style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}
-                onMouseDown={(e) => e.preventDefault()}
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    const { next, newId } = insertOutlineChild(items, node.id, '');
-                    commit(next);
-                    setCollapsedIds((prev) => {
-                      const c = new Set(prev);
-                      c.delete(node.id);
-                      return c;
-                    });
-                    setEditingId(newId);
-                  }}
-                  className="inline-flex items-center gap-1 bg-transparent border-0 p-0 cursor-pointer"
-                  style={{ fontSize: '13px', color: 'var(--accent)' }}
-                >
-                  <Plus size={13} />
-                  <span>子节点</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => commit(indentOutlineNode(items, node.id))}
-                  className="inline-flex items-center gap-1 bg-transparent border-0 p-0 cursor-pointer"
-                  style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}
-                  title="缩进（Tab）"
-                >
-                  <ArrowElbowDownRight size={13} />
-                  <span>缩进</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => commit(outdentOutlineNode(items, node.id))}
-                  className="inline-flex items-center gap-1 bg-transparent border-0 p-0 cursor-pointer"
-                  style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}
-                  title="反缩进（Shift+Tab）"
-                >
-                  <ArrowBendUpLeft size={13} />
-                  <span>提升</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditingNoteId(node.id)}
-                  className="inline-flex items-center gap-1 bg-transparent border-0 p-0 cursor-pointer"
-                  style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}
-                >
-                  <NotePencil size={13} />
-                  <span>备注</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const { next, focusId } = deleteOutlineNode(items, node.id);
-                    commit(next);
-                    setEditingId(focusId);
-                  }}
-                  className="inline-flex items-center gap-1 bg-transparent border-0 p-0 cursor-pointer"
-                  style={{ fontSize: '13px', color: 'var(--danger)' }}
-                >
-                  <Trash size={13} />
-                  <span>删除</span>
-                </button>
-              </div>
-            )}
           </div>
         </div>
 
-        {hasChildren && !isCollapsed && (
-          <div
-            className="ml-[9px] pl-3.5"
-            style={{ borderLeft: '1px solid var(--hairline)' }}
-          >
-            {node.children.map((child) => renderNode(child, depth + 1))}
+        {hasChildren && (
+          <div className="outline-children-wrap" data-expanded={isCollapsed ? 'false' : 'true'}>
+            <div className="outline-children-inner">
+              {!isCollapsed && (
+                <div
+                  className="ml-[9px] pl-3.5"
+                  style={{ borderLeft: '1px solid var(--hairline)' }}
+                >
+                  {node.children.map((child) => renderNode(child, depth + 1))}
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>
