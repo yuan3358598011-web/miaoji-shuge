@@ -12,7 +12,7 @@ interface BottomSheetProps {
   children: React.ReactNode;
 }
 
-const EXIT_MS = 220;
+const EXIT_MS = 340;
 
 /**
  * Apple Maps / Google Maps multi-detent frosted bottom sheet.
@@ -85,7 +85,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
           maxWidth,
           maxHeight: expanded ? '92vh' : '74vh',
           color: 'var(--ink-primary)',
-          transition: 'max-height 300ms cubic-bezier(0.22, 1, 0.36, 1)',
+          transition: 'max-height 480ms var(--ease-damped)',
         }}
       >
         {/* Top grabber pill (click toggles detent height) */}

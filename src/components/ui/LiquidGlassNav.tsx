@@ -40,10 +40,13 @@ export const LiquidGlassNav: React.FC<LiquidGlassNavProps> = ({
   return (
     <div
       aria-hidden={hidden}
-      className={`fixed inset-x-0 bottom-0 z-40 flex items-center justify-center gap-3 px-4 pb-safe pointer-events-none transition-transform duration-300 ease-out ${
+      className={`fixed inset-x-0 bottom-0 z-40 flex items-center justify-center gap-3 px-4 pb-safe pointer-events-none ${
         hidden ? 'translate-y-28 opacity-0' : 'translate-y-0 opacity-100'
       }`}
-      style={{ paddingBottom: 'max(18px, env(safe-area-inset-bottom))' }}
+      style={{
+        paddingBottom: 'max(18px, env(safe-area-inset-bottom))',
+        transition: 'transform 480ms var(--ease-damped), opacity 380ms ease',
+      }}
     >
       {/* Hidden subtle SVG edge refraction filter for browsers supporting filter urls */}
       <svg width="0" height="0" className="absolute pointer-events-none" aria-hidden="true">
@@ -69,7 +72,7 @@ export const LiquidGlassNav: React.FC<LiquidGlassNavProps> = ({
             width: '82px',
             background: 'var(--accent-soft)',
             transform: `translateX(${activeIdx * 82}px)`,
-            transition: 'transform 340ms cubic-bezier(0.22, 1.24, 0.36, 1)',
+            transition: 'transform 500ms var(--ease-spring)',
           }}
         />
 
@@ -81,7 +84,7 @@ export const LiquidGlassNav: React.FC<LiquidGlassNavProps> = ({
               type="button"
               onClick={() => onSelectTab(id)}
               aria-current={isActive ? 'page' : undefined}
-              className="relative z-10 flex flex-col items-center justify-center h-full rounded-full cursor-pointer transition-colors duration-200 focus:outline-none focus-visible:ring-2"
+              className="relative z-10 flex flex-col items-center justify-center h-full rounded-full cursor-pointer transition-colors duration-300 focus:outline-none focus-visible:ring-2"
               style={{
                 width: '82px',
                 color: isActive ? 'var(--accent)' : 'var(--ink-secondary)',
@@ -92,7 +95,7 @@ export const LiquidGlassNav: React.FC<LiquidGlassNavProps> = ({
                 weight={isActive ? 'fill' : 'regular'}
                 style={{
                   transform: isActive ? 'scale(1.06)' : 'scale(1)',
-                  transition: 'transform 220ms cubic-bezier(0.22, 1.3, 0.36, 1)',
+                  transition: 'transform 360ms var(--ease-spring)',
                 }}
               />
               <span
@@ -112,7 +115,7 @@ export const LiquidGlassNav: React.FC<LiquidGlassNavProps> = ({
         onClick={onOrbAction}
         aria-label={orbAria}
         title={orbAria}
-        className="liquid-glass pointer-events-auto flex items-center justify-center w-14 h-14 rounded-full cursor-pointer transition-transform duration-150 active:scale-92 focus:outline-none focus-visible:ring-2"
+        className="liquid-glass pointer-events-auto flex items-center justify-center w-14 h-14 rounded-full cursor-pointer active:scale-92 focus:outline-none focus-visible:ring-2"
         style={{ color: 'var(--accent)' }}
       >
         <span key={activeTab} className="animate-orb-morph flex items-center justify-center">

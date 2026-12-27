@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, CheckCircle } from '@phosphor-icons/react';
 import type { Book, Flashcard, FsrsRating } from '../../core/domain/types';
 import { getAllRatingPreviews } from '../../core/memory/fsrs';
@@ -18,6 +18,32 @@ export interface FlashcardSessionProps {
   onClose: () => void;
 }
 
+const RATING_KEY_HINTS: Record<FsrsRating, string> = {
+  1: '1 / A',
+  2: '2 / S',
+  3: '3 / D',
+  4: '4 / F',
+};
+
+const KEY_TO_RATING: Record<string, FsrsRating> = {
+  '1': 1,
+  a: 1,
+  A: 1,
+  ArrowLeft: 1,
+  '2': 2,
+  s: 2,
+  S: 2,
+  ArrowDown: 2,
+  '3': 3,
+  d: 3,
+  D: 3,
+  ArrowRight: 3,
+  '4': 4,
+  f: 4,
+  F: 4,
+  ArrowUp: 4,
+};
+
 export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
   cards,
   books,
@@ -30,6 +56,7 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
   const [flipped, setFlipped] = useState(false);
   const [dragX, setDragX] = useState(0);
   const [exitDir, setExitDir] = useState<-1 | 0 | 1>(0);
+  const [pressedRating, setPressedRating] = useState<FsrsRating | null>(null);
   const [isClosing, setIsClosing] = useState(false);
   const [reviewedCount, setReviewedCount] = useState(0);
   const [passedCount, setPassedCount] = useState(0);
@@ -66,7 +93,7 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
     };
   }, []);
 
-  const flushAndClose = () => {
+  const flushAndClose = useCallback(() => {
     if (isClosing) return;
     setIsClosing(true);
     window.setTimeout(() => {
@@ -82,25 +109,95 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
         });
       }
       onClose();
-    }, 180);
-  };
+    }, 340);
+  }, [activeSeconds, cards, isClosing, onClose, onFinishSession, passedCount, reviewedCount]);
 
-  const handleRate = (rating: FsrsRating) => {
-    if (!currentCard || exitDir !== 0) return;
-    timerRef.current?.recordInteraction();
-    onRateCard(currentCard, rating);
-    setReviewedCount((c) => c + 1);
-    if (rating >= 3) {
-      setPassedCount((c) => c + 1);
-    }
-    setExitDir(rating === 1 ? -1 : 1);
-    window.setTimeout(() => {
-      setFlipped(false);
-      setDragX(0);
-      setExitDir(0);
-      setIndex((i) => i + 1);
-    }, 170);
-  };
+  const handleRate = useCallback(
+    (rating: FsrsRating) => {
+      if (!currentCard || exitDir !== 0) return;
+      timerRef.current?.recordInteraction();
+      setPressedRating(rating);
+      onRateCard(currentCard, rating);
+      setReviewedCount((c) => c + 1);
+      if (rating >= 3) {
+        setPassedCount((c) => c + 1);
+      }
+      setExitDir(rating === 1 ? -1 : 1);
+      window.setTimeout(() => {
+        setFlipped(false);
+        setDragX(0);
+        setExitDir(0);
+        setPressedRating(null);
+        setIndex((i) => i + 1);
+      }, 340);
+    },
+    [currentCard, exitDir, onRateCard]
+  );
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        flushAndClose();
+        return;
+      }
+
+      if (isDone) {
+        if (e.key === ' ' || e.key === 'Enter') {
+          e.preventDefault();
+          flushAndClose();
+        }
+        return;
+      }
+
+      if (exitDir !== 0) return;
+
+      if (e.key === ' ') {
+        e.preventDefault();
+        timerRef.current?.recordInteraction();
+        setFlipped((f) => !f);
+        return;
+      }
+
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (!flipped) {
+          timerRef.current?.recordInteraction();
+          setFlipped(true);
+        } else {
+          handleRate(3);
+        }
+        return;
+      }
+
+      const mappedRating = KEY_TO_RATING[e.key];
+      if (mappedRating) {
+        e.preventDefault();
+        if (!flipped) {
+          // Flip first when unflipped to prevent accidental blind ratings
+          timerRef.current?.recordInteraction();
+          setFlipped(true);
+        } else {
+          handleRate(mappedRating);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [exitDir, flipped, flushAndClose, handleRate, isDone]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     pointerStartRef.current = e.clientX;
@@ -142,7 +239,10 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
           style={{ background: 'var(--bg-subtle)', color: 'var(--ink-primary)', fontSize: '14px' }}
         >
           <ArrowLeft size={18} weight="regular" />
-          退出
+          <span>退出</span>
+          <span className="hidden sm:inline opacity-55 ml-0.5" style={{ fontSize: '13px' }}>
+            Esc
+          </span>
         </button>
 
         <div className="tabular-nums" style={{ fontSize: '14px', color: 'var(--ink-secondary)' }}>
@@ -197,9 +297,12 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
                 opacity: exitDir !== 0 ? 0 : 1,
                 transform:
                   exitDir !== 0
-                    ? `translateX(${exitDir * 120}px) rotate(${exitDir * 6}deg)`
+                    ? `translateX(${exitDir * 140}px) rotate(${exitDir * 7}deg)`
                     : `translateX(${dragX}px) rotate(${dragX * 0.03}deg)`,
-                transition: pointerStartRef.current === null ? 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 170ms ease' : 'none',
+                transition:
+                  pointerStartRef.current === null
+                    ? 'transform 380ms var(--ease-damped), opacity 320ms var(--ease-exit)'
+                    : 'none',
               }}
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
@@ -229,7 +332,8 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
                     {currentCard.front}
                   </div>
                   <span className="text-center" style={{ fontSize: '13px', color: 'var(--ink-tertiary)' }}>
-                    点击翻面，或左右滑动快速评分
+                    <span className="sm:hidden">点击翻面，或左右滑动快速评分</span>
+                    <span className="hidden sm:inline">按空格或点击翻面，翻面后按 Enter 记住</span>
                   </span>
                 </div>
 
@@ -262,7 +366,8 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
                     )}
                   </div>
                   <span className="text-center" style={{ fontSize: '13px', color: 'var(--ink-tertiary)' }}>
-                    选择下方记忆掌握度
+                    <span className="sm:hidden">选择下方记忆掌握度</span>
+                    <span className="hidden sm:inline">按 1–4、A/S/D/F 或方向键评分，Enter 默认记住</span>
                   </span>
                 </div>
               </div>
@@ -278,12 +383,13 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
             {previews.map((p) => {
               const isDanger = p.rating === 1;
               const isGood = p.rating === 3;
+              const isKeyPressed = pressedRating === p.rating;
               return (
                 <button
                   key={p.rating}
                   type="button"
                   onClick={() => handleRate(p.rating)}
-                  className="py-3 px-2 rounded-2xl border-0 cursor-pointer flex flex-col items-center gap-0.5 transition-opacity active:opacity-80"
+                  className="py-3 px-2 rounded-2xl border-0 cursor-pointer flex flex-col items-center gap-0.5 active:opacity-85"
                   style={{
                     background: isGood
                       ? 'var(--accent)'
@@ -296,6 +402,7 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
                         ? 'var(--danger)'
                         : 'var(--ink-primary)',
                     border: isGood ? 'none' : '0.5px solid var(--hairline)',
+                    transform: isKeyPressed ? 'scale(0.94)' : 'scale(1)',
                   }}
                 >
                   <span className="font-medium" style={{ fontSize: '15px' }}>
@@ -309,6 +416,15 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
                     }}
                   >
                     {p.intervalLabel}
+                  </span>
+                  <span
+                    className="hidden sm:inline tabular-nums mt-0.5"
+                    style={{
+                      fontSize: '13px',
+                      opacity: isGood ? 0.65 : 0.48,
+                    }}
+                  >
+                    {RATING_KEY_HINTS[p.rating]}
                   </span>
                 </button>
               );

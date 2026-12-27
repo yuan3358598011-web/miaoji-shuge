@@ -78,7 +78,7 @@ export function SegmentedControl<T extends string>({
             transform: `translateX(${thumb.left}px)`,
             background: 'var(--bg-surface)',
             boxShadow: '0 1px 3px rgba(0, 0, 0, 0.09), 0 0.5px 0 rgba(0, 0, 0, 0.04)',
-            transition: 'transform 300ms cubic-bezier(0.22, 1.2, 0.36, 1), width 300ms cubic-bezier(0.22, 1.2, 0.36, 1)',
+            transition: 'transform 460ms var(--ease-spring), width 460ms var(--ease-spring)',
           }}
         />
       )}

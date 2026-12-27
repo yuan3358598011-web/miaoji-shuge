@@ -180,7 +180,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     setIsClosing(true);
     window.setTimeout(() => {
       onBack();
-    }, 190);
+    }, 340);
   };
 
   const handleChangeViewMode = (next: 'source' | 'note' | 'split') => {
