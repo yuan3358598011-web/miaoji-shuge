@@ -42,6 +42,67 @@ export function runOfflineRuleHighlight(
   const noteLines: string[] = [`## ${chapter.title}`];
   const flashcards: Flashcard[] = [];
 
+  const extractHighlightsFromText = (blockId: string, text: string, createCard: boolean): void => {
+    let addedForBlock = 0;
+    for (const rawRe of patterns) {
+      if (addedForBlock >= maxPerBlock) break;
+      const re = new RegExp(rawRe.source, 'g');
+      let match: RegExpExecArray | null;
+      while ((match = re.exec(text)) !== null && addedForBlock < maxPerBlock) {
+        const span = (match[1] ?? match[0]).trim().replace(/[，、。；：]+$/, '');
+        if (span.length < 2) continue;
+        const startOffset = text.indexOf(span, match.index);
+        if (startOffset < 0) continue;
+        const endOffset = startOffset + span.length;
+        const key = `${blockId}:${startOffset}-${endOffset}`;
+        if (existingKeys.has(key)) continue;
+
+        const overlaps = highlights.some(
+          (h) => h.blockId === blockId && !(endOffset <= h.startOffset || startOffset >= h.endOffset)
+        );
+        if (overlaps) continue;
+
+        existingKeys.add(key);
+        const hl: Highlight = {
+          id: uid('hl'),
+          bookId,
+          chapterId: chapter.id,
+          blockId,
+          text: span,
+          startOffset,
+          endOffset,
+          source: 'rule',
+          createdAt: Date.now(),
+        };
+        highlights.push(hl);
+        addedForBlock++;
+
+        if (createCard && flashcards.length < 120) {
+          const maskedSentence = `${text.slice(0, startOffset)}【 ______ 】${text.slice(endOffset)}`;
+          flashcards.push({
+            id: uid('fc'),
+            bookId,
+            chapterId: chapter.id,
+            highlightId: hl.id,
+            kind: 'cloze',
+            front: maskedSentence.length > 140 ? `${maskedSentence.slice(0, 140)}…` : maskedSentence,
+            back: span,
+            sourceExcerpt: text,
+            stability: 1,
+            difficulty: 5,
+            elapsedDays: 0,
+            scheduledDays: 0,
+            reps: 0,
+            lapses: 0,
+            state: 'new',
+            dueAt: Date.now(),
+            createdAt: Date.now(),
+          });
+        }
+      }
+    }
+  };
+
   for (const blk of chapter.blocks) {
     if (blk.type === 'heading') {
       noteLines.push(`${'#'.repeat(Math.min(4, blk.level + 1))} ${blk.text}`);
@@ -55,7 +116,12 @@ export function runOfflineRuleHighlight(
       const walkOutline = (nodes: typeof blk.items, depth: number) => {
         for (const n of nodes) {
           const indent = '  '.repeat(depth);
-          if (n.text) noteLines.push(`${indent}- ${n.text}`);
+          if (n.text) {
+            noteLines.push(`${indent}- ${n.text}`);
+            if (n.text.length >= 10) {
+              extractHighlightsFromText(n.id, n.text, true);
+            }
+          }
           if (n.note) noteLines.push(`${indent}  注：${n.note}`);
           if (n.children.length > 0) walkOutline(n.children, depth + 1);
         }
@@ -74,64 +140,7 @@ export function runOfflineRuleHighlight(
     if (blk.type !== 'paragraph') continue;
 
     const text = blk.text;
-    let addedForBlock = 0;
-
-    for (const rawRe of patterns) {
-      if (addedForBlock >= maxPerBlock) break;
-      const re = new RegExp(rawRe.source, 'g');
-      let match: RegExpExecArray | null;
-      while ((match = re.exec(text)) !== null && addedForBlock < maxPerBlock) {
-        const span = (match[1] ?? match[0]).trim().replace(/[，、。；：]+$/, '');
-        if (span.length < 2) continue;
-        const startOffset = text.indexOf(span, match.index);
-        if (startOffset < 0) continue;
-        const endOffset = startOffset + span.length;
-        const key = `${blk.id}:${startOffset}-${endOffset}`;
-        if (existingKeys.has(key)) continue;
-
-        // Avoid overlapping highlight ranges inside the same block
-        const overlaps = highlights.some(
-          (h) => h.blockId === blk.id && !(endOffset <= h.startOffset || startOffset >= h.endOffset)
-        );
-        if (overlaps) continue;
-
-        existingKeys.add(key);
-        const hl: Highlight = {
-          id: uid('hl'),
-          bookId,
-          chapterId: chapter.id,
-          blockId: blk.id,
-          text: span,
-          startOffset,
-          endOffset,
-          source: 'rule',
-          createdAt: Date.now(),
-        };
-        highlights.push(hl);
-        addedForBlock++;
-
-        const maskedSentence = `${text.slice(0, startOffset)}【 ______ 】${text.slice(endOffset)}`;
-        flashcards.push({
-          id: uid('fc'),
-          bookId,
-          chapterId: chapter.id,
-          highlightId: hl.id,
-          kind: 'cloze',
-          front: maskedSentence.length > 140 ? `${maskedSentence.slice(0, 140)}…` : maskedSentence,
-          back: span,
-          sourceExcerpt: text,
-          stability: 1,
-          difficulty: 5,
-          elapsedDays: 0,
-          scheduledDays: 0,
-          reps: 0,
-          lapses: 0,
-          state: 'new',
-          dueAt: Date.now(),
-          createdAt: Date.now(),
-        });
-      }
-    }
+    extractHighlightsFromText(blk.id, text, true);
 
     // Concise structured summary bullet for long paragraphs
     if (text.length >= 20) {

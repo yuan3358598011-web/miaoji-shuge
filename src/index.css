@@ -70,6 +70,12 @@
   --accent-ink: #07220e;
   --highlight-bg: rgba(255, 195, 65, 0.22);
   --highlight-line: rgba(255, 195, 65, 0.65);
+  --hl-import-bg: rgba(255, 195, 65, 0.20);
+  --hl-import-line: rgba(255, 195, 65, 0.65);
+  --hl-rule-bg: rgba(174, 174, 178, 0.14);
+  --hl-rule-line: rgba(174, 174, 178, 0.52);
+  --hl-ai-bg: rgba(48, 209, 88, 0.16);
+  --hl-ai-line: rgba(48, 209, 88, 0.58);
   --cloze-bg: #183623;
   --cloze-border: rgba(48, 209, 88, 0.45);
   --danger: #ff453a;

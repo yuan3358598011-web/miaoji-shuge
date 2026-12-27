@@ -20,6 +20,8 @@ interface AiProviderSheetProps {
   onSaveProvider: (provider: AiProviderConfig) => Promise<void> | void;
   onSelectActiveProvider: (providerId: string) => Promise<void> | void;
   todayUsage: AiUsageLedger | null;
+  guided?: boolean;
+  onSavedAndReturn?: () => void;
 }
 
 export const AiProviderSheet: React.FC<AiProviderSheetProps> = ({
@@ -29,6 +31,8 @@ export const AiProviderSheet: React.FC<AiProviderSheetProps> = ({
   onSaveProvider,
   onSelectActiveProvider,
   todayUsage,
+  guided = false,
+  onSavedAndReturn,
 }) => {
   const activeProvider = providers.find((p) => p.isActive) ?? providers[0];
   const [selectedId, setSelectedId] = useState<string>(activeProvider?.id ?? PROVIDER_PRESETS[0].id);
@@ -36,6 +40,7 @@ export const AiProviderSheet: React.FC<AiProviderSheetProps> = ({
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [fetchingModels, setFetchingModels] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [testPassed, setTestPassed] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
@@ -49,6 +54,7 @@ export const AiProviderSheet: React.FC<AiProviderSheetProps> = ({
     }
     setStatusMsg(null);
     setAvailableModels([]);
+    setTestPassed(false);
   }, [open, selectedId, providers, activeProvider]);
 
   const handleSelectPreset = (presetId: string) => {
@@ -62,6 +68,7 @@ export const AiProviderSheet: React.FC<AiProviderSheetProps> = ({
     }
     setStatusMsg(null);
     setAvailableModels([]);
+    setTestPassed(false);
   };
 
   const handleFetchModels = async () => {
@@ -91,6 +98,7 @@ export const AiProviderSheet: React.FC<AiProviderSheetProps> = ({
     setStatusMsg(null);
     const res = await testProviderConnectivity(draft);
     setStatusMsg({ ok: res.ok, text: res.message });
+    setTestPassed(res.ok);
     setTesting(false);
   };
 
@@ -99,6 +107,11 @@ export const AiProviderSheet: React.FC<AiProviderSheetProps> = ({
     await onSaveProvider(draft);
     await onSelectActiveProvider(draft.id);
     setStatusMsg({ ok: true, text: '已保存并设为当前默认引擎' });
+    if (onSavedAndReturn) {
+      window.setTimeout(() => {
+        onSavedAndReturn();
+      }, 280);
+    }
   };
 
   const inputTokens = todayUsage?.inputTokens ?? 0;
@@ -107,13 +120,60 @@ export const AiProviderSheet: React.FC<AiProviderSheetProps> = ({
   const costCny = todayUsage?.estimatedCostCny ?? 0;
   const requests = todayUsage?.requests ?? 0;
 
+  const hasKeyOrLocal = Boolean(draft?.apiKey?.trim()) || draft?.id === 'ollama';
+  const wizardStep = !draft
+    ? 1
+    : !hasKeyOrLocal
+      ? 2
+      : !testPassed
+        ? 3
+        : 4;
+
   return (
     <BottomSheet
       open={open}
       onClose={onClose}
-      title="AI 模型引擎与钱包护栏"
+      title={guided ? '配置 AI 模型向导' : 'AI 模型引擎与钱包护栏'}
       detent="full"
     >
+      {guided && (
+        <div
+          className="flex items-center justify-between gap-2 pb-4 mb-5"
+          style={{ borderBottom: '0.5px solid var(--hairline)' }}
+        >
+          {(['选服务商', '填 Key', '测连通', '保存返回'] as const).map((label, idx) => {
+            const stepNum = idx + 1;
+            const done = stepNum < wizardStep;
+            const active = stepNum === wizardStep;
+            return (
+              <div key={label} className="flex items-center gap-1.5 min-w-0">
+                <span
+                  className="w-5 h-5 rounded-full flex items-center justify-center shrink-0 tabular-nums font-medium"
+                  style={{
+                    fontSize: '13px',
+                    background: done || active ? 'var(--accent)' : 'var(--bg-subtle)',
+                    color: done || active ? 'var(--accent-ink)' : 'var(--ink-secondary)',
+                    opacity: done ? 0.72 : 1,
+                  }}
+                >
+                  {stepNum}
+                </span>
+                <span
+                  className="truncate"
+                  style={{
+                    fontSize: '13px',
+                    color: active ? 'var(--ink-primary)' : 'var(--ink-secondary)',
+                    fontWeight: active ? 600 : 400,
+                  }}
+                >
+                  {label}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* Today's usage ledger */}
       <div
         className="rounded-2xl p-4 mb-5"

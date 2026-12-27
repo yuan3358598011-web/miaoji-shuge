@@ -47,6 +47,8 @@ import { ReaderView } from './components/reader/ReaderView';
 import { StudyPage } from './components/study/StudyPage';
 import { FlashcardSession } from './components/study/FlashcardSession';
 import { SettingsPage } from './components/settings/SettingsPage';
+import { AiProviderSheet } from './components/settings/AiProviderSheet';
+import { AiSetupPromptSheet } from './components/settings/AiSetupPromptSheet';
 
 function todayDateKey(): string {
   const d = new Date();
@@ -101,6 +103,11 @@ export const App: React.FC = () => {
   // Overlay states
   const [importOpen, setImportOpen] = useState(false);
   const [importTargetBookId, setImportTargetBookId] = useState<string | undefined>(undefined);
+  const [aiPromptState, setAiPromptState] = useState<{ open: boolean; contextLabel: string }>({
+    open: false,
+    contextLabel: '',
+  });
+  const [guidedAiOpen, setGuidedAiOpen] = useState(false);
   const [readerState, setReaderState] = useState<{
     bookId: string;
     chapterId?: string;
@@ -261,14 +268,36 @@ export const App: React.FC = () => {
             isScannedNoTextLayer: ch.isScannedNoTextLayer,
             createdAt: now,
           };
-          await db.chapters.put(chapterRow);
+
+          const importedForChapter: Highlight[] = parsed.highlights
+            .filter((h) => h.chapterId === ch.id)
+            .map((h) => ({ ...h, bookId: targetBookId!, chapterId: chId }));
+
+          if (importedForChapter.length > 0) {
+            await db.highlights.bulkPut(importedForChapter);
+          }
 
           if (options.autoHighlight) {
-            const res = runOfflineRuleHighlight(targetBookId, chapterRow, options.density);
-            if (res.highlights.length > 0) {
-              await db.highlights.bulkPut(res.highlights);
+            const res = runOfflineRuleHighlight(
+              targetBookId,
+              chapterRow,
+              options.density,
+              importedForChapter
+            );
+            const importedIds = new Set(importedForChapter.map((h) => h.id));
+            const newRuleHighlights = res.highlights.filter((h) => !importedIds.has(h.id));
+            if (newRuleHighlights.length > 0) {
+              await db.highlights.bulkPut(newRuleHighlights);
+            }
+            if (res.flashcards.length > 0) {
+              await db.flashcards.bulkPut(res.flashcards);
+            }
+            if (!chapterRow.structuredNoteMd.trim() && res.structuredNoteMd.trim()) {
+              chapterRow.structuredNoteMd = res.structuredNoteMd;
             }
           }
+
+          await db.chapters.put(chapterRow);
         }
 
         await refreshBookCounts(targetBookId, db);
@@ -435,12 +464,21 @@ export const App: React.FC = () => {
 
   const handleRunRuleHighlight = useCallback(
     async (chapter: Chapter, density: HighlightDensity) => {
-      const res = runOfflineRuleHighlight(chapter.bookId, chapter, density);
-      if (res.highlights.length > 0) {
-        await db.highlights.bulkPut(res.highlights);
-        await refreshBookCounts(chapter.bookId, db);
-        await reloadAll();
+      const existing = await db.highlights.where('chapterId').equals(chapter.id).toArray();
+      const existingIds = new Set(existing.map((h) => h.id));
+      const res = runOfflineRuleHighlight(chapter.bookId, chapter, density, existing);
+      const newHighlights = res.highlights.filter((h) => !existingIds.has(h.id));
+      if (newHighlights.length > 0) {
+        await db.highlights.bulkPut(newHighlights);
       }
+      if (res.flashcards.length > 0) {
+        await db.flashcards.bulkPut(res.flashcards);
+      }
+      if (!chapter.structuredNoteMd.trim() && res.structuredNoteMd.trim()) {
+        await db.chapters.put({ ...chapter, structuredNoteMd: res.structuredNoteMd });
+      }
+      await refreshBookCounts(chapter.bookId, db);
+      await reloadAll();
     },
     [reloadAll]
   );
@@ -553,16 +591,21 @@ export const App: React.FC = () => {
     [books, reloadAll]
   );
 
+  const hasConfiguredAiKey = Boolean(activeProvider?.apiKey?.trim()) || activeProvider?.id === 'ollama';
+
   const handleRefreshDiagnostics = useCallback(async () => {
     setIsRefreshingDiag(true);
     try {
       const snap = buildOfflineDiagnostics(books, flashcards, studySlices, reviewLogs);
       await db.diagnostics.put(snap);
       setDiagnostics(snap);
+      if (!hasConfiguredAiKey) {
+        setAiPromptState({ open: true, contextLabel: 'AI 学情诊断' });
+      }
     } finally {
       setIsRefreshingDiag(false);
     }
-  }, [books, flashcards, studySlices, reviewLogs]);
+  }, [books, flashcards, studySlices, reviewLogs, hasConfiguredAiKey]);
 
   const handleStartDueReview = useCallback(
     (bookId?: string) => {
@@ -652,6 +695,9 @@ export const App: React.FC = () => {
           }
           onRunRuleHighlight={handleRunRuleHighlight}
           onRunAiOrganize={handleRunAiOrganize}
+          onOpenAiSetup={() =>
+            setAiPromptState({ open: true, contextLabel: 'AI 技能包智能整理' })
+          }
           onRecordStudySeconds={(bId, mode, sec) =>
             void handleRecordStudySeconds(bId, mode, sec)
           }
@@ -823,6 +869,33 @@ export const App: React.FC = () => {
         defaultDensity={settings.highlightDensity}
         onImportFiles={handleImportFiles}
         onImportMubuShare={handleImportMubuShare}
+      />
+
+      <AiSetupPromptSheet
+        open={aiPromptState.open}
+        onClose={() => setAiPromptState((prev) => ({ ...prev, open: false }))}
+        contextLabel={aiPromptState.contextLabel}
+        onStartSetup={() => setGuidedAiOpen(true)}
+      />
+
+      <AiProviderSheet
+        open={guidedAiOpen}
+        onClose={() => setGuidedAiOpen(false)}
+        providers={providers}
+        onSaveProvider={async (p) => {
+          await db.providers.put(p);
+          await reloadAll();
+        }}
+        onSelectActiveProvider={async (id) => {
+          const all = await db.providers.toArray();
+          await db.providers.bulkPut(
+            all.map((item) => ({ ...item, isActive: item.id === id }))
+          );
+          await reloadAll();
+        }}
+        todayUsage={todayUsage}
+        guided
+        onSavedAndReturn={() => setGuidedAiOpen(false)}
       />
     </div>
   );

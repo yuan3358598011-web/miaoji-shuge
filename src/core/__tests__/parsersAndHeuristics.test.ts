@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
 import { parseObsidianMarkdown, exportBookToObsidianMarkdown } from '../connectors/obsidianConnector';
-import { parseMubuHtml, parseMubuOpml } from '../connectors/mubuConnector';
+import { detectMubuOrigin, parseMubuHtml, parseMubuOpml } from '../connectors/mubuConnector';
+import { maxOutlineDepth, parseStructuredNoteToSegments } from '../connectors/outlineTree';
 import { parseEpubBuffer, parsePptxBuffer } from '../parsers/documentParser';
 import { runOfflineRuleHighlight } from '../highlighters/ruleHighlighter';
 
@@ -163,5 +164,85 @@ $$
     expect(res.highlights.length).toBeGreaterThanOrEqual(2);
     expect(res.flashcards.length).toBe(res.highlights.length);
     expect(res.structuredNoteMd).toContain('议程设置理论');
+  });
+
+  it('detects Mubu origin and parses indented structuredNoteMd back into collapsible outline tree', () => {
+    expect(detectMubuOrigin('<outline _mubu_text="%3Cspan%3Ehi%3C/span%3E" />', 'doc.opml')).toBe(true);
+    expect(detectMubuOrigin('<span class="highlight-yellow">重点</span>', 'note.html')).toBe(true);
+    expect(detectMubuOrigin('普通文本内容', 'plain.txt')).toBe(false);
+
+    const md = `## 社会工作是什么
+- 社会工作的含义与性质
+  - 社会工作的一般定义
+    - 本质是一种助人活动
+      注：区别于慈善和志愿活动
+    - 鲜明特征是服务贫弱群体
+  - 社会工作的性质`;
+    const segs = parseStructuredNoteToSegments(md, 'ch1');
+    expect(segs.length).toBe(2);
+    expect(segs[0].kind).toBe('heading');
+    expect(segs[1].kind).toBe('outline');
+    if (segs[1].kind === 'outline') {
+      expect(segs[1].items.length).toBe(1);
+      expect(maxOutlineDepth(segs[1].items)).toBe(2);
+      const leaf = segs[1].items[0].children[0].children[0];
+      expect(leaf.text).toBe('本质是一种助人活动');
+      expect(leaf.note).toBe('区别于慈善和志愿活动');
+      expect(leaf.id).toBe('note-ch1-3');
+    }
+  });
+
+  it('extracts rule highlights from outline blocks without overwriting existing import highlights', () => {
+    const ch = {
+      id: 'ch-ol',
+      bookId: 'b1',
+      title: '社会工作',
+      order: 0,
+      sourceFileName: 'sw.opml',
+      sourceFormat: 'opml' as const,
+      blocks: [
+        {
+          id: 'blk-ol',
+          type: 'outline' as const,
+          items: [
+            {
+              id: 'on-1',
+              text: '社会工作的核心是专业助人活动，详见《社会工作导论》。',
+              children: [
+                {
+                  id: 'on-2',
+                  text: '社会工作本质是一种科学的助人活动。',
+                  children: [],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      structuredNoteMd: '',
+      createdAt: 1000,
+    };
+
+    const existingImport = [
+      {
+        id: 'hl-imp-1',
+        bookId: 'b1',
+        chapterId: 'ch-ol',
+        blockId: 'on-1',
+        text: '专业助人活动',
+        startOffset: 8,
+        endOffset: 14,
+        source: 'import' as const,
+        createdAt: 999,
+      },
+    ];
+
+    const res = runOfflineRuleHighlight('b1', ch, 'high', existingImport);
+    // Keeps original import highlight intact
+    expect(res.highlights.some((h) => h.id === 'hl-imp-1' && h.source === 'import')).toBe(true);
+    // Adds non-overlapping rule highlights on outline nodes
+    expect(res.highlights.some((h) => h.source === 'rule' && h.blockId === 'on-2')).toBe(true);
+    // Preserves nested indentation in generated structuredNoteMd
+    expect(res.structuredNoteMd).toContain('\n  - 社会工作本质是一种科学的助人活动。');
   });
 });

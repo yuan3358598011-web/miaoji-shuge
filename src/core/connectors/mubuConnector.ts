@@ -14,6 +14,20 @@ function safeDecodeURIComponent(raw: string): string {
   }
 }
 
+/**
+ * Identify whether an imported document originates from Mubu (幕布) across
+ * OPML, HTML, Markdown, or text-extracted PDF exports.
+ */
+export function detectMubuOrigin(rawContent: string, fileName = ''): boolean {
+  if (/幕布|mubu/i.test(fileName)) return true;
+  if (!rawContent) return false;
+  return (
+    /_mubu_text=|_mubu_note=/i.test(rawContent) ||
+    /data-mubu|mubu\.com|outliner-content/i.test(rawContent) ||
+    /class=["'][^"']*\b(highlight-(?:yellow|red|purple|blue|green|orange)|text-color-(?:red|purple|blue|green|yellow|orange)|node-mention|content-link)\b/i.test(rawContent)
+  );
+}
+
 function isMubuHighlightElement(el: Element): boolean {
   const tag = el.tagName.toLowerCase();
   if (tag === 'mark' || tag === 'b' || tag === 'strong') return true;

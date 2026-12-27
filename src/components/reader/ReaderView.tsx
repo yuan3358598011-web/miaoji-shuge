@@ -24,6 +24,7 @@ import type {
   SkillPackage,
 } from '../../core/domain/types';
 import { OutlineTreeBlock } from './OutlineTreeBlock';
+import { parseStructuredNoteToSegments } from '../../core/connectors/outlineTree';
 import { readBinaryBlob } from '../../core/storage/db';
 import { AntiIdleStudyTimer } from '../../core/analytics/studyTelemetry';
 import {
@@ -54,6 +55,7 @@ interface ReaderViewProps {
     skill: SkillPackage,
     onProgress: (states: ChapterRunProgress[]) => void
   ) => Promise<{ haltedByFuse: boolean; totalTokensUsed: number; totalCachedTokens: number }>;
+  onOpenAiSetup?: () => void;
   onRecordStudySeconds: (bookId: string, mode: 'recite', seconds: number) => void;
 }
 
@@ -144,6 +146,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   onCreateFlashcardFromText,
   onRunRuleHighlight,
   onRunAiOrganize,
+  onOpenAiSetup,
   onRecordStudySeconds,
 }) => {
   const sortedChapters = useMemo(() => [...chapters].sort((a, b) => a.order - b.order), [chapters]);
@@ -161,6 +164,12 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const [typoOpen, setTypoOpen] = useState(false);
   const [aiSheetOpen, setAiSheetOpen] = useState(false);
   const [pdfOpen, setPdfOpen] = useState(false);
+  const [sourceFilter, setSourceFilter] = useState<Record<Highlight['source'], boolean>>({
+    import: true,
+    rule: true,
+    ai: true,
+    manual: true,
+  });
 
   const [selectedSkillId, setSelectedSkillId] = useState(settings.activeSkillId || skills[0]?.id || '');
   const [runScope, setRunScope] = useState<'chapter' | 'book'>('chapter');
@@ -224,9 +233,20 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     };
   }, [reciteMode, book.id, onRecordStudySeconds]);
 
-  const chapterHighlights = useMemo(
+  const rawChapterHighlights = useMemo(
     () => highlights.filter((h) => h.chapterId === activeChapter?.id),
     [highlights, activeChapter?.id]
+  );
+
+  const sourceCounts = useMemo(() => {
+    const counts: Record<Highlight['source'], number> = { import: 0, rule: 0, ai: 0, manual: 0 };
+    for (const h of rawChapterHighlights) counts[h.source] += 1;
+    return counts;
+  }, [rawChapterHighlights]);
+
+  const chapterHighlights = useMemo(
+    () => rawChapterHighlights.filter((h) => sourceFilter[h.source]),
+    [rawChapterHighlights, sourceFilter]
   );
 
   const selectedSkill = skills.find((s) => s.id === selectedSkillId) ?? skills[0];
@@ -245,7 +265,49 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     });
   };
 
-  const renderHighlightButton = (id: string, sliceText: string, removable: boolean) => {
+  const getHighlightStyle = (source?: Highlight['source']): React.CSSProperties => {
+    if (source === 'import') {
+      return {
+        background: 'var(--hl-import-bg)',
+        borderBottom: '1.5px solid var(--hl-import-line)',
+        color: 'var(--ink-primary)',
+      };
+    }
+    if (source === 'rule') {
+      return {
+        background: 'var(--hl-rule-bg)',
+        borderBottom: '1px dotted var(--hl-rule-line)',
+        color: 'var(--ink-primary)',
+      };
+    }
+    if (source === 'ai') {
+      return {
+        background: 'var(--hl-ai-bg)',
+        borderBottom: '1.5px solid var(--hl-ai-line)',
+        color: 'var(--ink-primary)',
+      };
+    }
+    return {
+      background: 'var(--highlight-bg)',
+      borderBottom: '1.5px solid var(--highlight-line)',
+      color: 'var(--ink-primary)',
+    };
+  };
+
+  const getSourceLabel = (source?: Highlight['source']): string => {
+    if (source === 'import') return '幕布/导入重点';
+    if (source === 'rule') return '规则重点';
+    if (source === 'ai') return 'AI 重点';
+    if (source === 'manual') return '手划重点';
+    return '整理笔记重点';
+  };
+
+  const renderHighlightButton = (
+    id: string,
+    sliceText: string,
+    removable: boolean,
+    source?: Highlight['source']
+  ) => {
     const isMasked = reciteMode && !revealedIds.has(id);
     return (
       <button
@@ -273,13 +335,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                 transition: 'background-color 180ms ease, color 160ms ease, border-color 180ms ease, padding 180ms ease',
               }
             : {
-                background: 'var(--highlight-bg)',
-                borderBottom: '1.5px solid var(--highlight-line)',
-                color: 'var(--ink-primary)',
+                ...getHighlightStyle(source),
                 transition: 'background-color 180ms ease, color 160ms ease, border-color 180ms ease, padding 180ms ease',
               }
         }
-        title={reciteMode ? '点击显隐答案' : removable ? '点击移除重点' : '整理笔记重点'}
+        title={reciteMode ? '点击显隐答案' : `${getSourceLabel(source)}${removable ? ' · 点击移除' : ''}`}
       >
         {sliceText}
       </button>
@@ -300,7 +360,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       if (h.startOffset > cursor) {
         nodes.push(text.slice(cursor, h.startOffset));
       }
-      nodes.push(renderHighlightButton(h.id, text.slice(h.startOffset, h.endOffset), true));
+      nodes.push(renderHighlightButton(h.id, text.slice(h.startOffset, h.endOffset), true, h.source));
       cursor = h.endOffset;
     }
     if (cursor < text.length) nodes.push(text.slice(cursor));
@@ -311,10 +371,13 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     chId: string,
     lineIdx: number,
     rawBody: string
-  ): { cleanText: string; blockId: string; spans: Array<{ id: string; start: number; end: number; removable: boolean }> } => {
+  ): {
+    cleanText: string;
+    blockId: string;
+    spans: Array<{ id: string; start: number; end: number; removable: boolean; source?: Highlight['source'] }>;
+  } => {
     const blockId = `note-${chId}-${lineIdx}`;
-    // Strip markdown bold / highlight markers while recording explicit span ranges on cleanText
-    const explicitSpans: Array<{ id: string; start: number; end: number; removable: boolean }> = [];
+    const explicitSpans: Array<{ id: string; start: number; end: number; removable: boolean; source?: Highlight['source'] }> = [];
     let cleanText = '';
     const normalizedWikilinks = rawBody.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, target: string, alias?: string) => alias ?? target);
     const tokenRe = /(==([^=\n]+)==|\*\*([^*\n]+)\*\*)/g;
@@ -329,23 +392,23 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       const after = normalizedWikilinks.slice(m.index + m[0].length);
       const isCueBeforeColon = Boolean(m[3]) && /^\s*[:：]/.test(after);
       if (inner.trim().length >= 2 && !isCueBeforeColon) {
-        explicitSpans.push({ id: `${blockId}-md-${start}`, start, end, removable: false });
+        explicitSpans.push({ id: `${blockId}-md-${start}`, start, end, removable: false, source: 'ai' });
       }
       last = m.index + m[0].length;
     }
     cleanText += normalizedWikilinks.slice(last);
 
-    const spans: Array<{ id: string; start: number; end: number; removable: boolean }> = [];
-    const addIfFree = (cand: { id: string; start: number; end: number; removable: boolean }) => {
+    const spans: Array<{ id: string; start: number; end: number; removable: boolean; source?: Highlight['source'] }> = [];
+    const addIfFree = (cand: { id: string; start: number; end: number; removable: boolean; source?: Highlight['source'] }) => {
       if (cand.end <= cand.start || cand.start < 0 || cand.end > cleanText.length) return;
       if (spans.some((s) => !(cand.end <= s.start || cand.start >= s.end))) return;
       spans.push(cand);
     };
 
-    // 1) Manual highlights saved directly on this note line
+    // 1) Highlights saved directly on this note line
     chapterHighlights
       .filter((h) => h.blockId === blockId)
-      .forEach((h) => addIfFree({ id: h.id, start: h.startOffset, end: h.endOffset, removable: true }));
+      .forEach((h) => addIfFree({ id: h.id, start: h.startOffset, end: h.endOffset, removable: true, source: h.source }));
 
     // 2) Explicit ==highlight== or inline **key** spans
     explicitSpans.forEach(addIfFree);
@@ -363,15 +426,22 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           start: restStart + leading,
           end: restStart + leading + rest.length,
           removable: false,
+          source: 'rule',
         });
       }
     } else {
-      // 4) Sync exact source-highlight phrase matches inside the note line
+      // 4) Sync exact source-highlight phrase matches inside the note line (preserving original source)
       for (const h of chapterHighlights) {
         if (h.blockId.startsWith('note-') || h.text.trim().length < 2) continue;
         const pos = cleanText.indexOf(h.text);
         if (pos >= 0) {
-          addIfFree({ id: `${blockId}-sync-${h.id}`, start: pos, end: pos + h.text.length, removable: false });
+          addIfFree({
+            id: `${blockId}-sync-${h.id}`,
+            start: pos,
+            end: pos + h.text.length,
+            removable: false,
+            source: h.source,
+          });
         }
       }
     }
@@ -380,27 +450,40 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     return { cleanText, blockId, spans };
   };
 
-  const parsedNoteLines = useMemo(() => {
+  const parsedNoteSegments = useMemo(() => {
     const chId = activeChapter?.id ?? '';
     const md = activeChapter?.structuredNoteMd ?? '';
     if (!chId || !md.trim()) return [];
-    return md.split('\n').map((line, idx) => {
-      const t = line.trim();
-      if (!t || t.startsWith('### ') || t.startsWith('## ') || t.startsWith('>')) return null;
-      const isBullet = t.startsWith('- ');
-      const rawBody = isBullet ? t.slice(2) : t;
-      return { idx, isBullet, ...extractStructuredNoteSegments(chId, idx, rawBody) };
-    });
-  }, [activeChapter?.id, activeChapter?.structuredNoteMd, chapterHighlights]);
+    return parseStructuredNoteToSegments(md, chId);
+  }, [activeChapter?.id, activeChapter?.structuredNoteMd]);
+
+  const parsedNoteMap = useMemo(() => {
+    const chId = activeChapter?.id ?? '';
+    const map = new Map<string, ReturnType<typeof extractStructuredNoteSegments>>();
+    if (!chId) return map;
+    const walk = (nodes: Array<{ id: string; lineIdx: number; text: string; children: any[] }>) => {
+      for (const n of nodes) {
+        map.set(n.id, extractStructuredNoteSegments(chId, n.lineIdx, n.text));
+        if (n.children.length > 0) walk(n.children);
+      }
+    };
+    for (const seg of parsedNoteSegments) {
+      if (seg.kind === 'outline') walk(seg.items);
+      else if (seg.kind === 'paragraph') {
+        const entry = extractStructuredNoteSegments(chId, seg.lineIdx, seg.text);
+        map.set(entry.blockId, entry);
+      }
+    }
+    return map;
+  }, [activeChapter?.id, parsedNoteSegments, chapterHighlights]);
 
   const allClozeIds = useMemo(() => {
     const ids = new Set<string>(chapterHighlights.map((h) => h.id));
-    for (const item of parsedNoteLines) {
-      if (!item) continue;
+    for (const item of parsedNoteMap.values()) {
       for (const s of item.spans) ids.add(s.id);
     }
     return Array.from(ids);
-  }, [chapterHighlights, parsedNoteLines]);
+  }, [chapterHighlights, parsedNoteMap]);
 
   const handleParagraphMouseUp = (blockId: string, fullText: string) => {
     if (reciteMode) return;
@@ -551,7 +634,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     const renderNoteSpans = (entry: {
       blockId: string;
       cleanText: string;
-      spans: Array<{ id: string; start: number; end: number; removable: boolean }>;
+      spans: Array<{ id: string; start: number; end: number; removable: boolean; source?: Highlight['source'] }>;
     }): React.ReactNode => {
       if (entry.spans.length === 0) return entry.cleanText;
       const nodes: React.ReactNode[] = [];
@@ -559,57 +642,60 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       for (const s of entry.spans) {
         if (s.start < cursor) continue;
         if (s.start > cursor) nodes.push(entry.cleanText.slice(cursor, s.start));
-        nodes.push(renderHighlightButton(s.id, entry.cleanText.slice(s.start, s.end), s.removable));
+        nodes.push(renderHighlightButton(s.id, entry.cleanText.slice(s.start, s.end), s.removable, s.source));
         cursor = s.end;
       }
       if (cursor < entry.cleanText.length) nodes.push(entry.cleanText.slice(cursor));
       return nodes;
     };
 
-    const lines = md.split('\n');
     let skippedDuplicateTitle = false;
     const activeTitleNorm = (activeChapter?.title ?? '').trim();
 
     return (
       <div className="space-y-3" style={{ lineHeight: 1.85 }}>
-        {lines.map((line, i) => {
-          const t = line.trim();
-          if (!t) return null;
-          if (t.startsWith('### ')) {
-            return <h4 key={i} className="mt-5 mb-1.5 font-semibold" style={{ fontSize: '17px' }}>{t.slice(4)}</h4>;
-          }
-          if (t.startsWith('## ')) {
-            const headingText = t.slice(3).trim();
-            if (viewMode === 'split' && !skippedDuplicateTitle && headingText === activeTitleNorm) {
-              skippedDuplicateTitle = true;
-              return null;
-            }
-            return <h3 key={i} className="mt-2 mb-3 font-semibold" style={{ fontSize: '20px' }}>{headingText}</h3>;
-          }
-          if (t.startsWith('>')) {
-            const rawQuote = t.replace(/^>\s?/, '');
-            const calloutMatch = rawQuote.match(/^\[!([a-zA-Z]+)\]\s*(.*)$/);
-            if (calloutMatch) {
-              const calloutTitle = calloutMatch[2].trim() || calloutMatch[1].toUpperCase();
+        {parsedNoteSegments.map((seg, i) => {
+          if (seg.kind === 'heading') {
+            if (seg.level === 2) {
+              if (viewMode === 'split' && !skippedDuplicateTitle && seg.text === activeTitleNorm) {
+                skippedDuplicateTitle = true;
+                return null;
+              }
               return (
-                <div
-                  key={i}
-                  className="mt-4 px-3.5 py-2 rounded-r-lg font-medium"
-                  style={{
-                    borderLeft: '2.5px solid var(--accent)',
-                    background: 'var(--bg-subtle)',
-                    fontSize: '14px',
-                    color: 'var(--ink-primary)',
-                  }}
-                >
-                  {calloutTitle}
-                </div>
+                <h3 key={`h-${seg.lineIdx}-${i}`} className="mt-2 mb-3 font-semibold" style={{ fontSize: '20px' }}>
+                  {seg.text}
+                </h3>
               );
             }
-            const cleanQuote = rawQuote.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, target: string, alias?: string) => alias ?? target);
+            return (
+              <h4 key={`h-${seg.lineIdx}-${i}`} className="mt-5 mb-1.5 font-semibold" style={{ fontSize: seg.level === 3 ? '17px' : '15px' }}>
+                {seg.text}
+              </h4>
+            );
+          }
+
+          if (seg.kind === 'callout') {
+            return (
+              <div
+                key={`co-${seg.lineIdx}-${i}`}
+                className="mt-4 px-3.5 py-2 rounded-r-lg font-medium"
+                style={{
+                  borderLeft: '2.5px solid var(--accent)',
+                  background: 'var(--bg-subtle)',
+                  fontSize: '14px',
+                  color: 'var(--ink-primary)',
+                }}
+              >
+                {seg.title}
+              </div>
+            );
+          }
+
+          if (seg.kind === 'blockquote') {
+            const cleanQuote = seg.text.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, target: string, alias?: string) => alias ?? target);
             return (
               <blockquote
-                key={i}
+                key={`bq-${seg.lineIdx}-${i}`}
                 className="m-0 pl-3.5 py-1"
                 style={{
                   borderLeft: '2px solid var(--hairline)',
@@ -621,24 +707,29 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               </blockquote>
             );
           }
-          const entry = parsedNoteLines[i];
-          if (!entry) return null;
-          if (entry.isBullet) {
+
+          if (seg.kind === 'outline') {
             return (
-              <div key={i} className="flex items-start gap-2.5 pl-1">
-                <span className="mt-2.5 w-1.5 h-1.5 rounded-full shrink-0" style={{ background: 'var(--ink-tertiary)' }} />
-                <span
-                  className="min-w-0 flex-1"
-                  onMouseUp={() => handleParagraphMouseUp(entry.blockId, entry.cleanText)}
-                >
-                  {renderNoteSpans(entry)}
-                </span>
-              </div>
+              <OutlineTreeBlock
+                key={`ol-${activeChapter?.id ?? ''}-${seg.lineIdx}`}
+                items={seg.items}
+                renderText={(nodeId, text) => {
+                  const entry = parsedNoteMap.get(nodeId);
+                  return entry ? renderNoteSpans(entry) : text;
+                }}
+                onMouseUpText={(nodeId, text) => {
+                  const entry = parsedNoteMap.get(nodeId);
+                  handleParagraphMouseUp(nodeId, entry ? entry.cleanText : text);
+                }}
+              />
             );
           }
+
+          const entry = parsedNoteMap.get(`note-${activeChapter?.id ?? ''}-${seg.lineIdx}`);
+          if (!entry) return null;
           return (
             <p
-              key={i}
+              key={`p-${seg.lineIdx}-${i}`}
               className="my-2"
               onMouseUp={() => handleParagraphMouseUp(entry.blockId, entry.cleanText)}
             >
@@ -946,6 +1037,46 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       {/* AI Skill + Offline Rule Organizer Bottom Sheet */}
       <BottomSheet open={aiSheetOpen} onClose={() => setAiSheetOpen(false)} title="整理笔记与划重点">
         <div className="space-y-5">
+          {/* Highlight source filter (import / rule / ai / manual) */}
+          <div className="pb-4" style={{ borderBottom: '0.5px solid var(--hairline)' }}>
+            <div className="font-medium mb-2.5" style={{ fontSize: '15px' }}>
+              重点来源筛选
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {([
+                ['import', '幕布/导入', 'var(--hl-import-line)'],
+                ['rule', '规则', 'var(--hl-rule-line)'],
+                ['ai', 'AI', 'var(--hl-ai-line)'],
+                ['manual', '手划', 'var(--highlight-line)'],
+              ] as const).map(([key, label, dotColor]) => {
+                const active = sourceFilter[key];
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() =>
+                      setSourceFilter((prev) => ({ ...prev, [key]: !prev[key] }))
+                    }
+                    className="h-8 px-3 rounded-full border-0 cursor-pointer flex items-center gap-1.5 tabular-nums"
+                    style={{
+                      fontSize: '13px',
+                      background: active ? 'var(--bg-subtle)' : 'transparent',
+                      color: active ? 'var(--ink-primary)' : 'var(--ink-tertiary)',
+                      outline: '0.5px solid var(--hairline)',
+                    }}
+                  >
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ background: active ? dotColor : 'var(--ink-tertiary)', opacity: active ? 1 : 0.35 }}
+                    />
+                    <span>{label}</span>
+                    <span>{sourceCounts[key]}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Zero-API deterministic option */}
           <div className="pb-4" style={{ borderBottom: '0.5px solid var(--hairline)' }}>
             <div className="font-medium mb-2" style={{ fontSize: '16px' }}>
@@ -1046,8 +1177,14 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
             <button
               type="button"
-              disabled={aiBusy || !activeProvider?.apiKey && activeProvider?.id !== 'ollama'}
+              disabled={aiBusy}
               onClick={async () => {
+                const hasKey = Boolean(activeProvider?.apiKey?.trim()) || activeProvider?.id === 'ollama';
+                if (!hasKey) {
+                  setAiSheetOpen(false);
+                  onOpenAiSetup?.();
+                  return;
+                }
                 if (!selectedSkill || targetAiChapters.length === 0) return;
                 setAiBusy(true);
                 setAiNotice('');
@@ -1065,7 +1202,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               className="w-full h-11 rounded-xl border-0 cursor-pointer font-medium disabled:opacity-45"
               style={{ background: 'var(--accent)', color: 'var(--accent-ink)', fontSize: '15px' }}
             >
-              {aiBusy ? '正在按章节队列处理…' : activeProvider?.apiKey || activeProvider?.id === 'ollama' ? '开始 AI 整理与制卡' : '请先在「我的」配置 API Key'}
+              {aiBusy
+                ? '正在按章节队列处理…'
+                : activeProvider?.apiKey?.trim() || activeProvider?.id === 'ollama'
+                  ? '开始 AI 整理与制卡'
+                  : '未配置 API Key，去引导配置'}
             </button>
 
             {aiNotice && (
