@@ -69,7 +69,7 @@ export const StudyPage: React.FC<StudyPageProps> = ({
   return (
     <div className="max-w-3xl mx-auto px-5 pt-6 pb-36 space-y-6">
       {/* Page Title & Open-Canvas Study Duration Header (no heavy box cage) */}
-      <section className="space-y-5 animate-shelf-item">
+      <section className="space-y-5 animate-choreo-item" style={{ animationDelay: '160ms' }}>
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-1.5">
             <h1 className="m-0 font-bold tracking-tight" style={{ fontSize: '28px', color: 'var(--ink-primary)' }}>
@@ -110,11 +110,12 @@ export const StudyPage: React.FC<StudyPageProps> = ({
 
         {pinnedWidgets.length > 0 && (
           <div
-            className={`rounded-[14px] p-4 grid gap-5 ${pinnedWidgets.length === 2 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}
+            className={`rounded-[14px] p-4 grid gap-5 animate-choreo-item ${pinnedWidgets.length === 2 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}
             style={{
               background: 'var(--bg-surface)',
               border: '0.5px solid var(--hairline)',
               boxShadow: 'var(--card-shadow)',
+              animationDelay: '240ms',
             }}
           >
             {pinnedWidgets.map((w) => (
@@ -138,12 +139,12 @@ export const StudyPage: React.FC<StudyPageProps> = ({
 
       {/* Part B: Primary FSRS due queue card + Full-book recitation list */}
       <section
-        className="rounded-[14px] p-4 sm:p-5 flex items-center justify-between gap-4 animate-shelf-item"
+        className="rounded-[14px] p-4 sm:p-5 flex items-center justify-between gap-4 animate-choreo-item"
         style={{
           background: 'var(--bg-surface)',
           border: '0.5px solid var(--hairline)',
           boxShadow: 'var(--card-shadow)',
-          animationDelay: '60ms',
+          animationDelay: '360ms',
         }}
       >
         <div className="space-y-1 min-w-0">
@@ -176,7 +177,7 @@ export const StudyPage: React.FC<StudyPageProps> = ({
         </button>
       </section>
 
-      <section className="space-y-2.5 animate-shelf-item" style={{ animationDelay: '110ms' }}>
+      <section className="space-y-2.5 animate-choreo-item" style={{ animationDelay: '460ms' }}>
         <h2 className="m-0 font-semibold px-1" style={{ fontSize: '17px', color: 'var(--ink-primary)' }}>
           按书本整书通背
         </h2>
@@ -206,8 +207,11 @@ export const StudyPage: React.FC<StudyPageProps> = ({
             {books.map((book, idx) => (
               <div
                 key={book.id}
-                className="px-5 py-4 flex items-center justify-between gap-4"
-                style={{ borderTop: idx === 0 ? 'none' : '0.5px solid var(--hairline)' }}
+                className="px-5 py-4 flex items-center justify-between gap-4 animate-choreo-item"
+                style={{
+                  borderTop: idx === 0 ? 'none' : '0.5px solid var(--hairline)',
+                  animationDelay: `${520 + Math.min(idx * 75, 420)}ms`,
+                }}
               >
                 <div className="min-w-0 space-y-0.5">
                   <div className="font-serif-editorial font-medium truncate" style={{ fontSize: '16px', color: 'var(--ink-primary)' }}>

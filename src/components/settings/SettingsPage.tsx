@@ -111,140 +111,150 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       </header>
 
       {/* 1. AI 模型引擎与钱包护栏 */}
-      <SettingsGroup
-        title="AI 模型引擎与钱包护栏"
-        footer="默认开启硬熔断预算保护与 KV-Cache 静态前缀复用，避免意外超额扣费。"
-      >
-        <SettingsRow
-          icon={<Cpu size={20} weight="regular" />}
-          title="模型接口与预算护栏"
-          subtitle={usageSummary}
-          value={activeProvider ? `${activeProvider.name}` : '未配置'}
-          onClick={() => setActiveSheet('ai')}
-          showDivider={false}
-        />
-      </SettingsGroup>
+      <div className="animate-choreo-item" style={{ animationDelay: '180ms' }}>
+        <SettingsGroup
+          title="AI 模型引擎与钱包护栏"
+          footer="默认开启硬熔断预算保护与 KV-Cache 静态前缀复用，避免意外超额扣费。"
+        >
+          <SettingsRow
+            icon={<Cpu size={20} weight="regular" />}
+            title="模型接口与预算护栏"
+            subtitle={usageSummary}
+            value={activeProvider ? `${activeProvider.name}` : '未配置'}
+            onClick={() => setActiveSheet('ai')}
+            showDivider={false}
+          />
+        </SettingsGroup>
+      </div>
 
       {/* 2. 技能包工坊 */}
-      <SettingsGroup title="技能包工坊 (SKILL.md)">
-        <SettingsRow
-          icon={<Sliders size={20} weight="regular" />}
-          title="当前默认技能包"
-          subtitle="已内置 4 套 GitHub 开源学习与制卡技能"
-          value={activeSkill?.name ?? '未选择'}
-          onClick={() => setActiveSheet('skills')}
-          showDivider={false}
-        />
-      </SettingsGroup>
+      <div className="animate-choreo-item" style={{ animationDelay: '270ms' }}>
+        <SettingsGroup title="技能包工坊 (SKILL.md)">
+          <SettingsRow
+            icon={<Sliders size={20} weight="regular" />}
+            title="当前默认技能包"
+            subtitle="已内置 4 套 GitHub 开源学习与制卡技能"
+            value={activeSkill?.name ?? '未选择'}
+            onClick={() => setActiveSheet('skills')}
+            showDivider={false}
+          />
+        </SettingsGroup>
+      </div>
 
       {/* 3. 数据源连接器 */}
-      <SettingsGroup title="数据源连接器">
-        <SettingsRow
-          icon={<BookOpenText size={20} weight="regular" />}
-          title="幕布 (Mubu)"
-          subtitle="导入 .html / .opml 或拉取公开分享链接"
-          onClick={() => setActiveSheet('mubu')}
-        />
-        <SettingsRow
-          icon={<Database size={20} weight="regular" />}
-          title="Obsidian"
-          subtitle="导入 Markdown 笔记、回写高亮或连接 Local REST API"
-          onClick={() => setActiveSheet('obsidian')}
-          showDivider={false}
-        />
-      </SettingsGroup>
+      <div className="animate-choreo-item" style={{ animationDelay: '360ms' }}>
+        <SettingsGroup title="数据源连接器">
+          <SettingsRow
+            icon={<BookOpenText size={20} weight="regular" />}
+            title="幕布 (Mubu)"
+            subtitle="导入 .html / .opml 或拉取公开分享链接"
+            onClick={() => setActiveSheet('mubu')}
+          />
+          <SettingsRow
+            icon={<Database size={20} weight="regular" />}
+            title="Obsidian"
+            subtitle="导入 Markdown 笔记、回写高亮或连接 Local REST API"
+            onClick={() => setActiveSheet('obsidian')}
+            showDivider={false}
+          />
+        </SettingsGroup>
+      </div>
 
       {/* 4. 同步与备份 */}
-      <SettingsGroup title="同步与备份">
-        <SettingsRow
-          icon={<HardDrives size={20} weight="regular" />}
-          title="本地备份与 WebDAV 同步"
-          subtitle="导出 .rembook.zip（自动剥离密钥）或同步至坚果云"
-          onClick={() => setActiveSheet('backup')}
-        />
-        <SettingsRow
-          icon={<Cloud size={20} weight="regular" />}
-          title="官方云同步（预留接口）"
-          subtitle="CloudServerSyncAdapter 契约配置"
-          onClick={() => setActiveSheet('cloud')}
-          showDivider={false}
-        />
-      </SettingsGroup>
+      <div className="animate-choreo-item" style={{ animationDelay: '450ms' }}>
+        <SettingsGroup title="同步与备份">
+          <SettingsRow
+            icon={<HardDrives size={20} weight="regular" />}
+            title="本地备份与 WebDAV 同步"
+            subtitle="导出 .rembook.zip（自动剥离密钥）或同步至坚果云"
+            onClick={() => setActiveSheet('backup')}
+          />
+          <SettingsRow
+            icon={<Cloud size={20} weight="regular" />}
+            title="官方云同步（预留接口）"
+            subtitle="CloudServerSyncAdapter 契约配置"
+            onClick={() => setActiveSheet('cloud')}
+            showDivider={false}
+          />
+        </SettingsGroup>
+      </div>
 
       {/* 5. 外观主题与插件扩展底座 */}
-      <SettingsGroup title="外观主题与插件扩展底座">
-        <div
-          className="px-4 py-3.5"
-          style={{ borderBottom: '0.5px solid var(--hairline)' }}
-        >
-          <div className="flex items-center gap-3 mb-3">
-            <Palette size={20} weight="regular" style={{ color: 'var(--ink-secondary)' }} />
-            <span className="font-medium" style={{ fontSize: '15px' }}>
-              界面主题
-            </span>
+      <div className="animate-choreo-item" style={{ animationDelay: '540ms' }}>
+        <SettingsGroup title="外观主题与插件扩展底座">
+          <div
+            className="px-4 py-3.5"
+            style={{ borderBottom: '0.5px solid var(--hairline)' }}
+          >
+            <div className="flex items-center gap-3 mb-3">
+              <Palette size={20} weight="regular" style={{ color: 'var(--ink-secondary)' }} />
+              <span className="font-medium" style={{ fontSize: '15px' }}>
+                界面主题
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {THEME_OPTIONS.map((theme) => {
+                const active = settings.theme === theme.id;
+                return (
+                  <button
+                    key={theme.id}
+                    type="button"
+                    onClick={() => onUpdateSettings({ theme: theme.id })}
+                    className="px-3 py-2.5 rounded-xl border-0 cursor-pointer flex items-center gap-2 transition-colors"
+                    style={{
+                      fontSize: '13px',
+                      background: active ? 'var(--accent-soft)' : 'var(--bg-canvas)',
+                      color: active ? 'var(--accent)' : 'var(--ink-primary)',
+                      fontWeight: active ? 600 : 400,
+                    }}
+                  >
+                    <span
+                      className="w-3.5 h-3.5 rounded-full shrink-0"
+                      style={{ background: theme.swatch }}
+                    />
+                    <span className="truncate">{theme.label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {THEME_OPTIONS.map((theme) => {
-              const active = settings.theme === theme.id;
-              return (
-                <button
-                  key={theme.id}
-                  type="button"
-                  onClick={() => onUpdateSettings({ theme: theme.id })}
-                  className="px-3 py-2.5 rounded-xl border-0 cursor-pointer flex items-center gap-2 transition-colors"
-                  style={{
-                    fontSize: '13px',
-                    background: active ? 'var(--accent-soft)' : 'var(--bg-canvas)',
-                    color: active ? 'var(--accent)' : 'var(--ink-primary)',
-                    fontWeight: active ? 600 : 400,
-                  }}
-                >
-                  <span
-                    className="w-3.5 h-3.5 rounded-full shrink-0"
-                    style={{ background: theme.swatch }}
-                  />
-                  <span className="truncate">{theme.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
 
-        <SettingsRow
-          title="跟随系统深色模式"
-          subtitle="系统处于深色外观时自动切换至暗夜翡翠"
-          rightElement={
-            <button
-              type="button"
-              role="switch"
-              aria-label="跟随系统深色模式"
-              aria-checked={settings.followSystemDark}
-              onClick={() => onUpdateSettings({ followSystemDark: !settings.followSystemDark })}
-              className="no-press-scale relative w-12 h-7 rounded-full border-0 cursor-pointer p-0.5 transition-colors flex items-center shrink-0"
-              style={{
-                background: settings.followSystemDark ? 'var(--accent)' : 'var(--bg-subtle)',
-              }}
-            >
-              <span
-                className="w-6 h-6 rounded-full block shadow-sm"
+          <SettingsRow
+            title="跟随系统深色模式"
+            subtitle="系统处于深色外观时自动切换至暗夜翡翠"
+            rightElement={
+              <button
+                type="button"
+                role="switch"
+                aria-label="跟随系统深色模式"
+                aria-checked={settings.followSystemDark}
+                onClick={() => onUpdateSettings({ followSystemDark: !settings.followSystemDark })}
+                className="no-press-scale relative w-12 h-7 rounded-full border-0 cursor-pointer p-0.5 transition-colors flex items-center shrink-0"
                 style={{
-                  background: '#ffffff',
-                  transform: `translateX(${settings.followSystemDark ? 20 : 0}px)`,
-                  transition: 'transform 240ms cubic-bezier(0.22, 1.28, 0.36, 1)',
+                  background: settings.followSystemDark ? 'var(--accent)' : 'var(--bg-subtle)',
                 }}
-              />
-            </button>
-          }
-        />
+              >
+                <span
+                  className="w-6 h-6 rounded-full block shadow-sm"
+                  style={{
+                    background: '#ffffff',
+                    transform: `translateX(${settings.followSystemDark ? 20 : 0}px)`,
+                    transition: 'transform 380ms var(--ease-spring)',
+                  }}
+                />
+              </button>
+            }
+          />
 
-        <SettingsRow
-          icon={<PuzzlePiece size={20} weight="regular" />}
-          title="插件扩展底座"
-          subtitle="查看 sandbox-js 与 mcp-http 预留钩子"
-          onClick={() => setActiveSheet('plugins')}
-          showDivider={false}
-        />
-      </SettingsGroup>
+          <SettingsRow
+            icon={<PuzzlePiece size={20} weight="regular" />}
+            title="插件扩展底座"
+            subtitle="查看 sandbox-js 与 mcp-http 预留钩子"
+            onClick={() => setActiveSheet('plugins')}
+            showDivider={false}
+          />
+        </SettingsGroup>
+      </div>
 
       {/* Secondary BottomSheets */}
       <AiProviderSheet

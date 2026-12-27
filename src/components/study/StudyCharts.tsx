@@ -86,18 +86,38 @@ const HeatmapChart: React.FC<{ slices: StudySessionSlice[]; compact: boolean }> 
         {cells.map((cell, idx) => {
           const col = Math.floor(idx / 7);
           const row = idx % 7;
+          const x = col * (cellSize + gap);
+          const y = row * (cellSize + gap);
+          // Phase 1: lay down empty base tiles row by row from top to bottom after page slide settles
+          const tileDelay = 240 + row * 68 + col * 24;
+          // Phase 2: grow/bloom color from center inside each cell after its tile settles
+          const colorDelay = tileDelay + 300;
           return (
-            <rect
-              key={cell.dateKey}
-              x={col * (cellSize + gap)}
-              y={row * (cellSize + gap)}
-              width={cellSize}
-              height={cellSize}
-              rx={3}
-              fill={levelFill(cell.level)}
-            >
+            <g key={cell.dateKey}>
               <title>{`${cell.dateKey}: ${Math.round(cell.seconds / 60)} 分钟`}</title>
-            </rect>
+              <rect
+                x={x}
+                y={y}
+                width={cellSize}
+                height={cellSize}
+                rx={3}
+                fill="var(--bg-subtle)"
+                className="animate-heatmap-cell"
+                style={{ animationDelay: `${tileDelay}ms` }}
+              />
+              {cell.level > 0 && (
+                <rect
+                  x={x}
+                  y={y}
+                  width={cellSize}
+                  height={cellSize}
+                  rx={3}
+                  fill={levelFill(cell.level)}
+                  className="animate-heatmap-color"
+                  style={{ animationDelay: `${colorDelay}ms` }}
+                />
+              )}
+            </g>
           );
         })}
       </svg>
@@ -168,11 +188,14 @@ const RetentionCurveChart: React.FC<{
           stroke="var(--ink-tertiary)"
           strokeWidth="1.75"
           strokeDasharray="4 4"
+          className="animate-pane-fade"
+          style={{ animationDelay: '260ms' }}
         />
         <path
           d={personalPath}
           pathLength={1}
           className="animate-chart-line"
+          style={{ animationDelay: '340ms' }}
           fill="none"
           stroke="var(--accent)"
           strokeWidth="2.5"
@@ -182,7 +205,14 @@ const RetentionCurveChart: React.FC<{
 
         {points.map((p, i) => (
           <g key={p.day}>
-            <circle cx={xFor(i)} cy={yFor(p.personalPct)} r={compact ? 2.5 : 3.5} fill="var(--accent)" />
+            <circle
+              cx={xFor(i)}
+              cy={yFor(p.personalPct)}
+              r={compact ? 2.5 : 3.5}
+              fill="var(--accent)"
+              className="animate-chart-dot"
+              style={{ animationDelay: `${420 + i * 110}ms` }}
+            />
             <text
               x={xFor(i)}
               y={height - 4}
@@ -196,7 +226,10 @@ const RetentionCurveChart: React.FC<{
         ))}
       </svg>
       {!compact && (
-        <div className="flex items-center gap-4 mt-1.5" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
+        <div
+          className="flex items-center gap-4 mt-1.5 animate-pane-fade"
+          style={{ fontSize: '13px', color: 'var(--ink-secondary)', animationDelay: '520ms' }}
+        >
           <span className="inline-flex items-center gap-1.5">
             <span className="inline-block w-3 h-0.5 rounded-full" style={{ background: 'var(--accent)' }} />
             个人 FSRS 留存
@@ -247,7 +280,7 @@ const DailyDurationChart: React.FC<{ slices: StudySessionSlice[]; compact: boole
               height={barH}
               rx={4}
               className="animate-chart-bar"
-              style={{ animationDelay: `${i * 45}ms` }}
+              style={{ animationDelay: `${300 + i * 85}ms` }}
               fill={d.minutes > 0 ? 'var(--accent)' : 'var(--bg-subtle)'}
             >
               <title>{`${d.label}: ${d.minutes} 分钟`}</title>
@@ -305,7 +338,7 @@ const MasteryRingChart: React.FC<{ cards: Flashcard[]; compact: boolean }> = ({
           stroke="var(--bg-subtle)"
           strokeWidth={stroke}
         />
-        {segments.map((seg) => {
+        {segments.map((seg, i) => {
           if (seg.count === 0) return null;
           const len = (seg.count / total) * c;
           const dashOffset = -offset;
@@ -321,16 +354,18 @@ const MasteryRingChart: React.FC<{ cards: Flashcard[]; compact: boolean }> = ({
               strokeWidth={stroke}
               strokeDasharray={`${len} ${c - len}`}
               strokeDashoffset={dashOffset}
+              className="animate-chart-ring"
+              style={{ animationDelay: `${280 + i * 110}ms` }}
             />
           );
         })}
       </svg>
       <div className="flex-1 min-w-0 space-y-1">
-        {segments.map((seg) => (
+        {segments.map((seg, i) => (
           <div
             key={seg.label}
-            className="flex items-center justify-between gap-2"
-            style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}
+            className="flex items-center justify-between gap-2 animate-choreo-item"
+            style={{ fontSize: '13px', color: 'var(--ink-secondary)', animationDelay: `${360 + i * 85}ms` }}
           >
             <span className="inline-flex items-center gap-1.5 truncate">
               <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: seg.color }} />
@@ -361,8 +396,12 @@ const BookShareChart: React.FC<{
   }
   return (
     <div className="space-y-2.5">
-      {shares.map((item) => (
-        <div key={item.bookId} className="space-y-1">
+      {shares.map((item, i) => (
+        <div
+          key={item.bookId}
+          className="space-y-1 animate-choreo-item"
+          style={{ animationDelay: `${260 + i * 95}ms` }}
+        >
           <div className="flex items-center justify-between gap-2" style={{ fontSize: '13px' }}>
             <span className="truncate" style={{ color: 'var(--ink-primary)' }}>
               {item.title}
@@ -373,11 +412,11 @@ const BookShareChart: React.FC<{
           </div>
           <div className="w-full h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--bg-subtle)' }}>
             <div
-              className="h-full rounded-full"
+              className="h-full rounded-full animate-chart-bar-h"
               style={{
                 width: `${Math.max(4, item.pct)}%`,
                 background: 'var(--accent)',
-                transition: 'width 520ms cubic-bezier(0.22, 1, 0.36, 1)',
+                animationDelay: `${380 + i * 110}ms`,
               }}
             />
           </div>
@@ -411,8 +450,11 @@ const TopLapsedChart: React.FC<{
       {lapsed.map((card, idx) => (
         <div
           key={card.id}
-          className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
-          style={{ borderTop: idx === 0 ? 'none' : '0.5px solid var(--hairline)' }}
+          className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-3 animate-choreo-item"
+          style={{
+            borderTop: idx === 0 ? 'none' : '0.5px solid var(--hairline)',
+            animationDelay: `${260 + idx * 95}ms`,
+          }}
         >
           <div className="min-w-0">
             <div className="truncate font-medium" style={{ fontSize: '14px', color: 'var(--ink-primary)' }}>

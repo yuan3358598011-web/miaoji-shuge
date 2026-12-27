@@ -390,13 +390,13 @@ button:not(:disabled):not(.no-press-scale):active {
 .animate-chart-line {
   stroke-dasharray: 1;
   stroke-dashoffset: 1;
-  animation: chart-line-draw 980ms var(--ease-damped) both;
+  animation: chart-line-draw 1100ms var(--ease-damped) both;
 }
 
 @keyframes chart-bar-grow {
   from {
     transform: scaleY(0);
-    opacity: 0.4;
+    opacity: 0.25;
   }
   to {
     transform: scaleY(1);
@@ -406,7 +406,102 @@ button:not(:disabled):not(.no-press-scale):active {
 .animate-chart-bar {
   transform-box: fill-box;
   transform-origin: bottom;
-  animation: chart-bar-grow 760ms var(--ease-damped) both;
+  animation: chart-bar-grow 820ms var(--ease-damped) both;
+}
+
+@keyframes chart-bar-h-grow {
+  from {
+    transform: scaleX(0);
+    opacity: 0.35;
+  }
+  to {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+.animate-chart-bar-h {
+  transform-origin: left center;
+  animation: chart-bar-h-grow 760ms var(--ease-damped) both;
+}
+
+@keyframes chart-dot-pop {
+  from {
+    transform: scale(0);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+.animate-chart-dot {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: chart-dot-pop 440ms var(--ease-spring) both;
+}
+
+@keyframes chart-ring-fade {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.animate-chart-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: chart-ring-fade 680ms var(--ease-damped) both;
+}
+
+/* Choreographed two-phase element entrance (starts after page slide settles) */
+@keyframes choreo-item-enter {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.982);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-choreo-item {
+  animation: choreo-item-enter 560ms var(--ease-damped) both;
+}
+
+/* Heatmap two-phase entrance: empty tile lays down first, then color blooms inside */
+@keyframes heatmap-cell-lay {
+  from {
+    opacity: 0;
+    transform: scale(0.68) translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+.animate-heatmap-cell {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: heatmap-cell-lay 420ms var(--ease-damped) both;
+}
+
+@keyframes heatmap-color-bloom {
+  from {
+    opacity: 0;
+    transform: scale(0.18);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.animate-heatmap-color {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: heatmap-color-bloom 560ms var(--ease-spring) both;
 }
 
 @keyframes slot-roll {
@@ -461,6 +556,12 @@ button:not(:disabled):not(.no-press-scale):active {
   .animate-card-deal,
   .animate-chart-line,
   .animate-chart-bar,
+  .animate-chart-bar-h,
+  .animate-chart-dot,
+  .animate-chart-ring,
+  .animate-choreo-item,
+  .animate-heatmap-cell,
+  .animate-heatmap-color,
   .animate-slot-roll,
   .card-inner {
     animation: none !important;

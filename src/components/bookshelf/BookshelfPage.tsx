@@ -199,13 +199,13 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
           {filteredBooks.map((book, idx) => (
             <div
               key={book.id}
-              className="group flex flex-col min-w-0 animate-shelf-item"
-              style={{ animationDelay: `${Math.min(idx * 28, 220)}ms` }}
+              className="group flex flex-col min-w-0 animate-choreo-item"
+              style={{ animationDelay: `${180 + Math.min(idx * 68, 480)}ms` }}
             >
               <button
                 type="button"
                 onClick={() => onOpenBook(book)}
-                className="w-full p-0 bg-transparent border-0 text-left cursor-pointer transition-transform duration-200 active:scale-[0.97] hover:-translate-y-1 focus:outline-none"
+                className="w-full p-0 bg-transparent border-0 text-left cursor-pointer transition-transform duration-300 active:scale-[0.97] hover:-translate-y-1 focus:outline-none"
               >
                 <BookCover book={book} customCoverUrl={coverUrls[book.id]} />
               </button>
@@ -245,16 +245,21 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
         /* Inset-grouped compact list view */
         <div
           key={`list-${filter}-${tagFilter}`}
-          className="rounded-[14px] overflow-hidden animate-shelf-item"
-          style={{ background: 'var(--bg-surface)', border: '0.5px solid var(--hairline)', boxShadow: 'var(--card-shadow)' }}
+          className="rounded-[14px] overflow-hidden animate-choreo-item"
+          style={{
+            background: 'var(--bg-surface)',
+            border: '0.5px solid var(--hairline)',
+            boxShadow: 'var(--card-shadow)',
+            animationDelay: '160ms',
+          }}
         >
           {filteredBooks.map((book, idx) => (
             <div
               key={book.id}
-              className="flex items-center justify-between gap-3 px-5 py-4 animate-shelf-item"
+              className="flex items-center justify-between gap-3 px-5 py-4 animate-choreo-item"
               style={{
                 borderTop: idx === 0 ? 'none' : '0.5px solid var(--hairline)',
-                animationDelay: `${Math.min(idx * 28, 220)}ms`,
+                animationDelay: `${210 + Math.min(idx * 68, 480)}ms`,
               }}
             >
               <button
