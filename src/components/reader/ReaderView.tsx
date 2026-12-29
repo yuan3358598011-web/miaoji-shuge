@@ -1534,7 +1534,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               autoFocus={autoFocusBlockId === blk.id}
               focusAtEnd={autoFocusAtEnd}
               focusRequest={focusRequest?.id === blk.id ? focusRequest : null}
-              placeholder="输入段落内容…"
+              placeholder=""
               onCommit={(val) =>
                 handleUpdateBlock(blk.id, (b) => (b.type === 'paragraph' ? { ...b, text: val } : b))
               }

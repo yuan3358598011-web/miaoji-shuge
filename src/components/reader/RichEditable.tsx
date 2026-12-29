@@ -368,7 +368,7 @@ export const RichEditable: React.FC<RichEditableProps> = ({
   autoFocus = false,
   focusAtEnd = true,
   focusRequest,
-  placeholder = '输入内容…',
+  placeholder = '',
   className = '',
   style,
   onCommit,
