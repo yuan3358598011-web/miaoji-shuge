@@ -66,70 +66,72 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
   };
 
   return (
-    <aside
-      aria-label="知识库侧边栏"
-      aria-hidden={!open}
-      className="shrink-0 h-full overflow-hidden flex flex-col"
-      style={{
-        width: open ? '280px' : '0px',
-        maxWidth: '82vw',
-        opacity: open ? 1 : 0,
-        borderRight: open ? '1px solid var(--hairline)' : '0px solid transparent',
-        background: 'var(--bg-canvas)',
-        fontFamily: 'var(--font-sans)',
-        transition:
-          'width 320ms var(--ease-damped), opacity 220ms ease, border-color 220ms ease',
-      }}
-    >
-      <div className="w-[280px] max-w-[82vw] h-full flex flex-col pt-safe pb-safe">
-        {/* Top row */}
-        <div className="flex items-center justify-between px-4 pb-3 shrink-0">
-          <div className="flex items-center gap-2" style={{ color: 'var(--ink-primary)' }}>
-            <SidebarSimple size={18} />
-            <span className="font-semibold" style={{ fontSize: '15px' }}>
-              知识库
-            </span>
+    <>
+      <div
+        aria-hidden="true"
+        data-open={open ? 'true' : 'false'}
+        onClick={onClose}
+        className="kb-sidebar-backdrop md:hidden fixed inset-0 z-30 bg-black/35"
+      />
+      <aside
+        aria-label="知识库侧边栏"
+        aria-hidden={!open}
+        data-open={open ? 'true' : 'false'}
+        className="kb-sidebar-panel shrink-0 h-full overflow-hidden flex flex-col"
+        style={{
+          background: 'var(--bg-canvas)',
+          fontFamily: 'var(--font-sans)',
+        }}
+      >
+        <div className="w-[280px] max-w-[82vw] h-full flex flex-col pt-safe pb-safe">
+          {/* Top row */}
+          <div className="flex items-center justify-between px-4 pb-3 shrink-0">
+            <div className="flex items-center gap-2" style={{ color: 'var(--ink-primary)' }}>
+              <SidebarSimple size={18} />
+              <span className="font-semibold" style={{ fontSize: '15px' }}>
+                知识库
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="收起侧边栏"
+              className="w-8 h-8 rounded-full flex items-center justify-center border-0 bg-transparent cursor-pointer"
+              style={{ color: 'var(--ink-secondary)' }}
+            >
+              <X size={17} />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="收起侧边栏"
-            className="w-8 h-8 rounded-full flex items-center justify-center border-0 bg-transparent cursor-pointer"
-            style={{ color: 'var(--ink-secondary)' }}
-          >
-            <X size={17} />
-          </button>
-        </div>
 
-        {/* Instant global knowledge search (type="text" avoids browser's extra blue clear X) */}
-        <div className="px-4 pb-3 shrink-0">
-          <div
-            className="flex items-center gap-2 px-3 h-9 rounded-full"
-            style={{ background: 'var(--bg-subtle)' }}
-          >
-            <MagnifyingGlass size={15} style={{ color: 'var(--ink-tertiary)' }} className="shrink-0" />
-            <input
-              type="text"
-              inputMode="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索文档或知识点…"
-              className="flex-1 min-w-0 bg-transparent border-0 outline-none p-0"
-              style={{ fontSize: '13px', color: 'var(--ink-primary)' }}
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery('')}
-                aria-label="清空搜索"
-                className="bg-transparent border-0 p-0 cursor-pointer flex items-center shrink-0"
-                style={{ color: 'var(--ink-tertiary)' }}
-              >
-                <X size={14} />
-              </button>
-            )}
+          {/* Instant global knowledge search (type="text" avoids browser's extra blue clear X) */}
+          <div className="px-4 pb-3 shrink-0">
+            <div
+              className="flex items-center gap-2 px-3 h-9 rounded-full"
+              style={{ background: 'var(--bg-subtle)' }}
+            >
+              <MagnifyingGlass size={15} style={{ color: 'var(--ink-tertiary)' }} className="shrink-0" />
+              <input
+                type="text"
+                inputMode="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="搜索文档或知识点…"
+                className="flex-1 min-w-0 bg-transparent border-0 outline-none p-0"
+                style={{ fontSize: '13px', color: 'var(--ink-primary)' }}
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  aria-label="清除搜索词"
+                  className="bg-transparent border-0 p-0 cursor-pointer flex items-center shrink-0"
+                  style={{ color: 'var(--ink-tertiary)' }}
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
           </div>
-        </div>
 
         {/* Tabs (when not searching) */}
         {!query.trim() && (
@@ -258,5 +260,6 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
         </div>
       </div>
     </aside>
+    </>
   );
 };

@@ -80,7 +80,7 @@ export const MubuConnectorSheet: React.FC<MubuConnectorSheetProps> = ({
   };
 
   return (
-    <BottomSheet open={open} onClose={onClose} title="幕布 (Mubu) 连接器" detent="half">
+    <BottomSheet open={open} onClose={onClose} title="导入幕布笔记" detent="half">
       <input
         ref={fileRef}
         type="file"
@@ -102,7 +102,7 @@ export const MubuConnectorSheet: React.FC<MubuConnectorSheetProps> = ({
           }}
         >
           <UploadSimple size={18} weight="regular" />
-          <span>导入幕布导出文件 (.html / .opml)</span>
+          <span>选择幕布导出文件（网页或大纲格式）</span>
         </button>
 
         <div className="rounded-2xl overflow-hidden" style={{ background: 'var(--bg-canvas)' }}>
@@ -116,14 +116,14 @@ export const MubuConnectorSheet: React.FC<MubuConnectorSheetProps> = ({
                 value={shareUrl}
                 onChange={(e) => setShareUrl(e.target.value)}
                 placeholder="https://mubu.com/doc/..."
-                className="flex-1 bg-transparent border-0 outline-none p-0"
+                className="flex-1 min-w-0 bg-transparent border-0 outline-none p-0"
                 style={{ fontSize: '15px', color: 'var(--ink-primary)' }}
               />
               <button
                 type="button"
                 onClick={handlePullShare}
                 disabled={busy || !shareUrl.trim()}
-                className="px-3 py-1.5 rounded-lg border-0 cursor-pointer flex items-center gap-1"
+                className="px-3 py-1.5 rounded-lg border-0 cursor-pointer flex items-center gap-1 shrink-0 whitespace-nowrap"
                 style={{
                   fontSize: '13px',
                   background: 'var(--accent-soft)',
@@ -138,13 +138,13 @@ export const MubuConnectorSheet: React.FC<MubuConnectorSheetProps> = ({
 
           <div className="px-4 py-3" style={{ borderBottom: '0.5px solid var(--hairline)' }}>
             <label className="block mb-1" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
-              幕布 Token（可选）
+              幕布账号授权码（可选）
             </label>
             <input
               type="password"
               value={mubuToken}
               onChange={(e) => setMubuToken(e.target.value)}
-              placeholder="用于私有文档接口鉴权"
+              placeholder="仅读取私有笔记时需要填写"
               className="w-full bg-transparent border-0 outline-none p-0"
               style={{ fontSize: '15px', color: 'var(--ink-primary)' }}
             />
@@ -152,7 +152,7 @@ export const MubuConnectorSheet: React.FC<MubuConnectorSheetProps> = ({
 
           <div className="px-4 py-3">
             <label className="block mb-1" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
-              分享链接跨域代理 URL（可选）
+              分享链接网络中转地址（可选）
             </label>
             <input
               type="url"
@@ -264,7 +264,7 @@ export const ObsidianConnectorSheet: React.FC<ObsidianConnectorSheetProps> = ({
   };
 
   return (
-    <BottomSheet open={open} onClose={onClose} title="Obsidian 连接器" detent="full">
+    <BottomSheet open={open} onClose={onClose} title="连接 Obsidian 笔记" detent="full">
       <input
         ref={fileRef}
         type="file"
@@ -292,13 +292,13 @@ export const ObsidianConnectorSheet: React.FC<ObsidianConnectorSheetProps> = ({
         {books.length > 0 && (
           <div className="rounded-2xl p-4" style={{ background: 'var(--bg-canvas)' }}>
             <div className="mb-2" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
-              导出书籍为 Obsidian Markdown（保留 ==重点== 与复习闪卡）
+              将本书导出为 Markdown 笔记（保留重点标记与复习闪卡）
             </div>
             <div className="flex items-center gap-2">
               <select
                 value={selectedBookId}
                 onChange={(e) => setSelectedBookId(e.target.value)}
-                className="flex-1 rounded-xl px-3 py-2 border-0 outline-none"
+                className="flex-1 min-w-0 rounded-xl px-3 py-2 border-0 outline-none"
                 style={{
                   fontSize: '14px',
                   background: 'var(--bg-surface)',
@@ -314,7 +314,7 @@ export const ObsidianConnectorSheet: React.FC<ObsidianConnectorSheetProps> = ({
               <button
                 type="button"
                 onClick={handleExport}
-                className="px-3.5 py-2 rounded-xl border-0 cursor-pointer flex items-center gap-1.5"
+                className="px-3.5 py-2 rounded-xl border-0 cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap"
                 style={{
                   fontSize: '14px',
                   background: 'var(--bg-subtle)',
@@ -331,7 +331,7 @@ export const ObsidianConnectorSheet: React.FC<ObsidianConnectorSheetProps> = ({
         <div className="rounded-2xl overflow-hidden" style={{ background: 'var(--bg-canvas)' }}>
           <div className="px-4 py-3" style={{ borderBottom: '0.5px solid var(--hairline)' }}>
             <label className="block mb-1" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
-              Obsidian Local REST API 地址
+              桌面端本地连接地址
             </label>
             <input
               type="url"
@@ -344,13 +344,13 @@ export const ObsidianConnectorSheet: React.FC<ObsidianConnectorSheetProps> = ({
           </div>
           <div className="px-4 py-3">
             <label className="block mb-1" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
-              REST API Key
+              本地连接密钥
             </label>
             <input
               type="password"
               value={restKey}
               onChange={(e) => setRestKey(e.target.value)}
-              placeholder="在 Obsidian Local REST API 插件设置中获取"
+              placeholder="在 Obsidian 本地连接插件的设置页中复制"
               className="w-full bg-transparent border-0 outline-none p-0"
               style={{ fontSize: '15px', color: 'var(--ink-primary)' }}
             />

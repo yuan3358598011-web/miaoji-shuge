@@ -209,7 +209,7 @@ export const StudyPage: React.FC<StudyPageProps> = ({
               return (
                 <div
                   key={book.id}
-                  className="px-4 sm:px-5 py-4 flex items-center justify-between gap-3 animate-choreo-item"
+                  className="px-4 sm:px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 animate-choreo-item"
                   style={{
                     borderTop: idx === 0 ? 'none' : '0.5px solid var(--hairline)',
                     animationDelay: `${520 + Math.min(idx * 75, 420)}ms`,
@@ -225,12 +225,12 @@ export const StudyPage: React.FC<StudyPageProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
                     {bookDueCount > 0 && (
                       <button
                         type="button"
                         onClick={() => onStartDueReview(book.id)}
-                        className="inline-flex items-center gap-1 px-3 py-2 rounded-full border-0 cursor-pointer shrink-0 font-medium"
+                        className="inline-flex items-center gap-1 px-3 py-2 rounded-full border-0 cursor-pointer shrink-0 font-medium whitespace-nowrap"
                         style={{
                           background: 'var(--accent-soft)',
                           color: 'var(--accent)',
@@ -244,7 +244,7 @@ export const StudyPage: React.FC<StudyPageProps> = ({
                     <button
                       type="button"
                       onClick={() => onStartFullBookRecite(book.id)}
-                      className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-full border-0 cursor-pointer shrink-0"
+                      className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-full border-0 cursor-pointer shrink-0 whitespace-nowrap"
                       style={{
                         background: 'var(--bg-subtle)',
                         color: 'var(--ink-primary)',

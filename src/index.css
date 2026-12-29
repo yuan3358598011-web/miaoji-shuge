@@ -2,7 +2,6 @@
 @import "tailwindcss";
 @source not "../.agents";
 @source not "../.claude";
-@import "katex/dist/katex.min.css";
 
 /* Four restrained themes per DESIGN.md (>=92% quiet neutral surface, <4% accent) */
 :root,
@@ -767,13 +766,42 @@ button:not(:disabled):not(.no-press-scale):active {
   background: var(--fmt-link-bg);
 }
 
-/* Mubu-style collapsible left knowledge sidebar */
+/* Mubu-style collapsible left knowledge sidebar:
+   - Mobile (<768px): fixed overlay drawer + dimmed backdrop (does not crush reader)
+   - Desktop (>=768px): in-flow push-layout column */
 .kb-sidebar-panel {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 40;
+  width: 280px;
+  max-width: 82vw;
   transform: translateX(-100%);
-  transition: transform 320ms var(--ease-damped);
+  opacity: 0;
+  pointer-events: none;
+  border-right: 1px solid var(--hairline);
+  transition: transform 320ms var(--ease-damped), opacity 220ms ease;
 }
 .kb-sidebar-panel[data-open="true"] {
   transform: translateX(0);
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (min-width: 768px) {
+  .kb-sidebar-panel {
+    position: static;
+    inset: auto;
+    z-index: auto;
+    width: 0;
+    max-width: 280px;
+    transform: none;
+    border-right: 0 solid transparent;
+    transition: width 320ms var(--ease-damped), opacity 220ms ease, border-color 220ms ease;
+  }
+  .kb-sidebar-panel[data-open="true"] {
+    width: 280px;
+    transform: none;
+    border-right: 1px solid var(--hairline);
+  }
 }
 .kb-sidebar-backdrop {
   opacity: 0;

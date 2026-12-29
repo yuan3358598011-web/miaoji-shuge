@@ -87,7 +87,7 @@ export const BackupSyncSheet: React.FC<BackupSyncSheetProps> = ({
   };
 
   return (
-    <BottomSheet open={open} onClose={onClose} title="本地备份与 WebDAV 同步" detent="full">
+    <BottomSheet open={open} onClose={onClose} title="本地备份与网盘同步" detent="full">
       <input
         ref={fileRef}
         type="file"
@@ -99,7 +99,7 @@ export const BackupSyncSheet: React.FC<BackupSyncSheetProps> = ({
       <div className="space-y-5">
         <div>
           <div className="mb-2" style={{ fontSize: '14px', color: 'var(--ink-secondary)' }}>
-            本地备份包 (.rembook.zip)
+            本地备份包（压缩归档）
           </div>
           <div className="flex items-center gap-3">
             <button
@@ -132,18 +132,18 @@ export const BackupSyncSheet: React.FC<BackupSyncSheetProps> = ({
             </button>
           </div>
           <p className="m-0 mt-2" style={{ fontSize: '13px', color: 'var(--ink-tertiary)' }}>
-            导出时会自动剥离所有 AI 接口密钥与第三方密码，确保备份文件可安全分享或归档。
+            导出时会自动移除所有模型密钥与第三方账号密码，确保备份文件可安全分享或保存。
           </p>
         </div>
 
         <div>
           <div className="mb-2" style={{ fontSize: '14px', color: 'var(--ink-secondary)' }}>
-            WebDAV 无服务器同步（坚果云 / Nextcloud）
+            网盘同步（坚果云 / Nextcloud 等）
           </div>
           <div className="rounded-2xl overflow-hidden" style={{ background: 'var(--bg-canvas)' }}>
             <div className="px-4 py-3" style={{ borderBottom: '0.5px solid var(--hairline)' }}>
               <label className="block mb-1" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
-                WebDAV 目录地址
+                网盘同步目录地址
               </label>
               <input
                 type="url"
@@ -266,10 +266,10 @@ export const CloudSyncSheet: React.FC<CloudSyncSheetProps> = ({
   };
 
   return (
-    <BottomSheet open={open} onClose={onClose} title="官方云同步（预留接口）" detent="half">
+    <BottomSheet open={open} onClose={onClose} title="官方云同步" detent="half">
       <div className="space-y-4">
         <p className="m-0 leading-relaxed" style={{ fontSize: '14px', color: 'var(--ink-secondary)' }}>
-          当前版本为本地优先架构，已预留官方云同步适配器（CloudServerSyncAdapter），支持后续无缝接入自建或官方同步服务。
+          所有教材与笔记默认安全保存在当前设备中。填写同步地址后，可在多台手机与电脑间自动同步阅读进度和复习记录。
         </p>
 
         <div className="rounded-2xl overflow-hidden" style={{ background: 'var(--bg-canvas)' }}>
@@ -288,7 +288,7 @@ export const CloudSyncSheet: React.FC<CloudSyncSheetProps> = ({
           </div>
           <div className="px-4 py-3">
             <label className="block mb-1" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
-              访问令牌 (Bearer Token)
+              账号授权口令
             </label>
             <input
               type="password"
@@ -325,7 +325,7 @@ export const CloudSyncSheet: React.FC<CloudSyncSheetProps> = ({
             color: 'var(--ink-primary)',
           }}
         >
-          保存并检测接口契约
+          保存并测试连接
         </button>
       </div>
     </BottomSheet>
@@ -337,58 +337,84 @@ interface PluginHostSheetProps {
   onClose: () => void;
 }
 
+const RUNTIME_LABELS: Record<string, string> = {
+  'sandbox-js': '本机隔离运行',
+  'mcp-http': '外部工具连接',
+};
+
+const HOOK_LABELS: Record<string, string> = {
+  onParseFile: '解析资料',
+  onExtractHighlights: '提取重点',
+  onSyncConnector: '同步外部笔记',
+  onExport: '导出文档',
+};
+
+const PLUGIN_FRIENDLY_COPY: Record<string, { name: string; description: string }> = {
+  'builtin-slot-sandbox-js': {
+    name: '本机扩展工具',
+    description: '在独立隔离环境中运行本地扩展脚本（例如扫描版文字识别），离线可用且无法读取你的密钥。',
+  },
+  'builtin-slot-mcp-http': {
+    name: '外部辅助服务连接',
+    description: '可连接电脑本机或云端的辅助工具，协助完成文档识别、笔记整理与跨软件同步。',
+  },
+};
+
 export const PluginHostSheet: React.FC<PluginHostSheetProps> = ({ open, onClose }) => {
   const plugins = defaultPluginHost.list();
 
   return (
-    <BottomSheet open={open} onClose={onClose} title="插件扩展底座" detent="half">
+    <BottomSheet open={open} onClose={onClose} title="扩展插件" detent="half">
       <p className="m-0 mb-4 leading-relaxed" style={{ fontSize: '14px', color: 'var(--ink-secondary)' }}>
-        双模插件宿主页（PluginHost）已就绪：支持 Web Worker 物理隔离的 sandbox-js 与外部 JSON-RPC 2.0 mcp-http 工具协议，所有插件均无法访问 AI 密钥与本地凭据。
+        用于扩展文档识别、划重点和外部笔记导入能力。所有扩展均在受限保护下运行，无法访问你的模型密钥与账号密码。
       </p>
 
       <div className="rounded-2xl overflow-hidden" style={{ background: 'var(--bg-canvas)' }}>
-        {plugins.map((plugin, idx) => (
-          <div
-            key={plugin.id}
-            className="px-4 py-3.5"
-            style={{
-              borderBottom: idx < plugins.length - 1 ? '0.5px solid var(--hairline)' : 'none',
-            }}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <PuzzlePiece size={18} weight="regular" style={{ color: 'var(--accent)' }} />
-                <span className="font-medium truncate" style={{ fontSize: '15px' }}>
-                  {plugin.name}
+        {plugins.map((plugin, idx) => {
+          const friendly = PLUGIN_FRIENDLY_COPY[plugin.id];
+          return (
+            <div
+              key={plugin.id}
+              className="px-4 py-3.5"
+              style={{
+                borderBottom: idx < plugins.length - 1 ? '0.5px solid var(--hairline)' : 'none',
+              }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <PuzzlePiece size={18} weight="regular" style={{ color: 'var(--accent)' }} />
+                  <span className="font-medium truncate" style={{ fontSize: '15px' }}>
+                    {friendly?.name ?? plugin.name}
+                  </span>
+                </div>
+                <span className="shrink-0" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
+                  {RUNTIME_LABELS[plugin.runtime] ?? plugin.runtime}
                 </span>
               </div>
-              <span style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
-                {plugin.runtime}
-              </span>
+              <p
+                className="m-0 mt-1.5 leading-relaxed"
+                style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}
+              >
+                {friendly?.description ?? plugin.description}
+              </p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {plugin.hooks.map((hook) => (
+                  <span
+                    key={hook}
+                    className="px-2.5 py-0.5 rounded-full"
+                    style={{
+                      fontSize: '13px',
+                      background: 'var(--bg-subtle)',
+                      color: 'var(--ink-secondary)',
+                    }}
+                  >
+                    {HOOK_LABELS[hook] ?? hook}
+                  </span>
+                ))}
+              </div>
             </div>
-            <p
-              className="m-0 mt-1.5 leading-relaxed"
-              style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}
-            >
-              {plugin.description}
-            </p>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {plugin.hooks.map((hook) => (
-                <span
-                  key={hook}
-                  className="px-2.5 py-0.5 rounded-full"
-                  style={{
-                    fontSize: '13px',
-                    background: 'var(--bg-subtle)',
-                    color: 'var(--ink-secondary)',
-                  }}
-                >
-                  {hook}
-                </span>
-              ))}
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </BottomSheet>
   );

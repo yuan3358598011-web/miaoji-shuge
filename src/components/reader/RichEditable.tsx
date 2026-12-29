@@ -174,6 +174,28 @@ function stripMatchingDescendants(container: DocumentFragment | HTMLElement, sel
   return matches.length > 0;
 }
 
+const EMPTY_FORMAT_SELECTOR = 'span, mark, strong, b, em, i, u, s, del, strike, code';
+
+/**
+ * Iteratively remove empty inline format wrappers (e.g. `<span class="fmt-xl"></span>`,
+ * `<mark class="fmt-hl"><strong></strong></mark>`) left behind by range extraction or tier switches.
+ * Preserves elements containing `<br>` line breaks.
+ */
+export function pruneEmptyFormatTags(root: HTMLElement): void {
+  let removed = true;
+  while (removed) {
+    removed = false;
+    const candidates = Array.from(root.querySelectorAll(EMPTY_FORMAT_SELECTOR)) as HTMLElement[];
+    for (let i = candidates.length - 1; i >= 0; i--) {
+      const el = candidates[i];
+      if ((el.textContent ?? '') === '' && !el.querySelector('br')) {
+        el.parentNode?.removeChild(el);
+        removed = true;
+      }
+    }
+  }
+}
+
 function getIntersectingElements(root: HTMLElement, range: Range, selector: string): HTMLElement[] {
   const all = Array.from(root.querySelectorAll(selector)) as HTMLElement[];
   return all.filter((el) => {
@@ -460,10 +482,13 @@ export const RichEditable: React.FC<RichEditableProps> = ({
       if (action.type === 'clearFormat') {
         if (!hasSelection) {
           root.textContent = root.textContent ?? '';
+          pruneEmptyFormatTags(root);
+          root.normalize();
         } else {
           const frag = range.extractContents();
           const textNode = document.createTextNode(frag.textContent ?? '');
           range.insertNode(textNode);
+          pruneEmptyFormatTags(root);
           root.normalize();
           keepSelectionAlive(cleanStart, cleanEnd);
         }
@@ -478,6 +503,7 @@ export const RichEditable: React.FC<RichEditableProps> = ({
         tagSpan.textContent = tagText;
         range.deleteContents();
         range.insertNode(tagSpan);
+        pruneEmptyFormatTags(root);
         root.normalize();
         keepSelectionAlive(cleanStart, cleanStart + tagText.length);
         const md = commitNow();
@@ -513,6 +539,7 @@ export const RichEditable: React.FC<RichEditableProps> = ({
           stripMatchingDescendants(frag, COLOR_SELECTOR);
           range.insertNode(frag);
         }
+        pruneEmptyFormatTags(root);
         root.normalize();
         keepSelectionAlive(cleanStart, cleanEnd);
         const md = commitNow();
@@ -532,6 +559,7 @@ export const RichEditable: React.FC<RichEditableProps> = ({
           stripMatchingDescendants(frag, SIZE_SELECTOR);
           refreshed.insertNode(frag);
         }
+        pruneEmptyFormatTags(root);
         root.normalize();
         keepSelectionAlive(cleanStart, cleanEnd);
         const md = commitNow();
@@ -549,6 +577,7 @@ export const RichEditable: React.FC<RichEditableProps> = ({
           unwrapElement(anySizeAncestor);
           anySizeAncestor = findMatchingAncestor(range.commonAncestorContainer, root, SIZE_SELECTOR);
         }
+        pruneEmptyFormatTags(root);
         root.normalize();
         const refreshed = restoreCleanCharRange(root, cleanStart, cleanEnd);
         if (!refreshed) return null;
@@ -565,6 +594,7 @@ export const RichEditable: React.FC<RichEditableProps> = ({
         const wrapper = spec.el;
         wrapper.appendChild(contents);
         refreshed.insertNode(wrapper);
+        pruneEmptyFormatTags(root);
         root.normalize();
         keepSelectionAlive(cleanStart, cleanEnd);
         const md = commitNow();
@@ -579,6 +609,7 @@ export const RichEditable: React.FC<RichEditableProps> = ({
           unwrapElement(anyColorAncestor);
           anyColorAncestor = findMatchingAncestor(range.commonAncestorContainer, root, COLOR_SELECTOR);
         }
+        pruneEmptyFormatTags(root);
         root.normalize();
         const refreshed = restoreCleanCharRange(root, cleanStart, cleanEnd);
         if (!refreshed) return null;
@@ -594,6 +625,7 @@ export const RichEditable: React.FC<RichEditableProps> = ({
         const wrapper = spec.el;
         wrapper.appendChild(contents);
         refreshed.insertNode(wrapper);
+        pruneEmptyFormatTags(root);
         root.normalize();
         keepSelectionAlive(cleanStart, cleanEnd);
         const md = commitNow();
@@ -604,6 +636,7 @@ export const RichEditable: React.FC<RichEditableProps> = ({
       const existingAncestor = findMatchingAncestor(range.commonAncestorContainer, root, spec.selector);
       if (existingAncestor) {
         unwrapElement(existingAncestor);
+        pruneEmptyFormatTags(root);
         root.normalize();
         keepSelectionAlive(cleanStart, cleanEnd);
         const md = commitNow();
@@ -619,6 +652,7 @@ export const RichEditable: React.FC<RichEditableProps> = ({
           const frag = range.extractContents();
           stripMatchingDescendants(frag, spec.selector);
           range.insertNode(frag);
+          pruneEmptyFormatTags(root);
           root.normalize();
           keepSelectionAlive(cleanStart, cleanEnd);
           const md = commitNow();
@@ -631,6 +665,7 @@ export const RichEditable: React.FC<RichEditableProps> = ({
         const otherHl = findMatchingAncestor(range.commonAncestorContainer, root, HIGHLIGHT_SELECTOR);
         if (otherHl) {
           unwrapElement(otherHl);
+          pruneEmptyFormatTags(root);
           root.normalize();
           const refreshed = restoreCleanCharRange(root, cleanStart, cleanEnd);
           if (refreshed) {
@@ -650,6 +685,7 @@ export const RichEditable: React.FC<RichEditableProps> = ({
         wrapper.setAttribute('data-wiki', wrapper.textContent?.trim() ?? '');
       }
       range.insertNode(wrapper);
+      pruneEmptyFormatTags(root);
       root.normalize();
 
       keepSelectionAlive(cleanStart, cleanEnd);

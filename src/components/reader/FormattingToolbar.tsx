@@ -19,6 +19,7 @@ import {
   ArrowCounterClockwise,
   ArrowClockwise,
   LinkSimple,
+  CaretDown,
 } from '@phosphor-icons/react';
 
 export type HighlightSwatch = 'amber' | 'teal' | 'crimson' | 'slate';
@@ -122,12 +123,16 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
   activeFormats = DEFAULT_ACTIVE_FORMATS,
 }) => {
   const [tableMenuOpen, setTableMenuOpen] = React.useState(false);
+  const [sizeMenuOpen, setSizeMenuOpen] = React.useState(false);
   const [tableRows, setTableRows] = React.useState(3);
   const [tableCols, setTableCols] = React.useState(3);
   const [activeHl, setActiveHl] = React.useState<HighlightSwatch>('amber');
 
   React.useEffect(() => {
-    if (!visible) setTableMenuOpen(false);
+    if (!visible) {
+      setTableMenuOpen(false);
+      setSizeMenuOpen(false);
+    }
   }, [visible]);
 
   React.useEffect(() => {
@@ -150,6 +155,7 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
       : { background: 'transparent', color: fallbackColor };
 
   const structDisabled = !activeFormats.hasStructuralActions;
+  const activeTier = SIZE_TIERS.find((t) => t.id === activeFormats.size) ?? SIZE_TIERS[1];
 
   return (
     <div
@@ -173,7 +179,7 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
             borderTop: '0.5px solid var(--hairline)',
           }}
         >
-          {/* Row 1: Rich text formatting & 5 discrete font-size tiers */}
+          {/* Row 1: Rich text formatting & 5 discrete font-size tiers (compact pill on <sm) */}
           <div className="flex items-center gap-0.5 px-1 h-8 overflow-x-auto no-scrollbar max-w-full">
             <button type="button" onClick={() => fire({ type: 'bold' })} aria-label="加粗" aria-pressed={activeFormats.bold} title="加粗" className={iconBtnClass} style={activeStyle(activeFormats.bold)}>
               <TextB size={16} weight="bold" />
@@ -188,9 +194,32 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
               <TextStrikethrough size={16} />
             </button>
 
-            <span className="w-px h-3.5 mx-1 shrink-0" style={{ background: 'var(--hairline)' }} />
+            <span className="w-px h-3.5 mx-0.5 sm:mx-1 shrink-0" style={{ background: 'var(--hairline)' }} />
 
-            <div className="flex items-center gap-0.5 shrink-0" role="group" aria-label="字号档位">
+            {/* Mobile (<sm): compact single trigger pill */}
+            <button
+              type="button"
+              onClick={() => {
+                markToolbarTap();
+                setSizeMenuOpen((v) => !v);
+                setTableMenuOpen(false);
+              }}
+              aria-label={`字号：${activeTier.label}`}
+              aria-expanded={sizeMenuOpen}
+              title={activeTier.label}
+              className="sm:hidden inline-flex items-center gap-0.5 px-2 h-7 rounded-full border-0 cursor-pointer shrink-0 font-medium whitespace-nowrap"
+              style={{
+                fontSize: '13px',
+                background: sizeMenuOpen || activeFormats.size !== 'base' ? 'var(--accent-soft)' : 'var(--bg-subtle)',
+                color: sizeMenuOpen || activeFormats.size !== 'base' ? 'var(--accent)' : 'var(--ink-secondary)',
+              }}
+            >
+              <span>{activeTier.shortLabel}</span>
+              <CaretDown size={12} weight="bold" />
+            </button>
+
+            {/* Desktop/Tablet (>=sm): 5 discrete inline size tier buttons */}
+            <div className="hidden sm:flex items-center gap-0.5 shrink-0" role="group" aria-label="字号档位">
               {SIZE_TIERS.map((tier) => {
                 const isActive = activeFormats.size === tier.id;
                 return (
@@ -201,7 +230,7 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
                     aria-label={tier.label}
                     aria-pressed={isActive}
                     title={tier.label}
-                    className="px-2 h-7 rounded-full border-0 cursor-pointer shrink-0 font-medium"
+                    className="px-2 h-7 rounded-full border-0 cursor-pointer shrink-0 font-medium whitespace-nowrap"
                     style={{
                       fontSize: '13px',
                       background: isActive ? 'var(--accent-soft)' : 'transparent',
@@ -215,7 +244,7 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
               })}
             </div>
 
-            <span className="w-px h-3.5 mx-1 shrink-0" style={{ background: 'var(--hairline)' }} />
+            <span className="w-px h-3.5 mx-0.5 sm:mx-1 shrink-0" style={{ background: 'var(--hairline)' }} />
 
             {COLOR_DOTS.map((c) => {
               const isActive = activeFormats.color === c.id;
@@ -241,7 +270,7 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
               );
             })}
 
-            <span className="w-px h-3.5 mx-1 shrink-0" style={{ background: 'var(--hairline)' }} />
+            <span className="w-px h-3.5 mx-0.5 sm:mx-1 shrink-0" style={{ background: 'var(--hairline)' }} />
 
             <button
               type="button"
@@ -249,7 +278,7 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
               aria-label="背景高亮并设为重点"
               aria-pressed={activeFormats.highlight !== null}
               title="背景高亮（同步为背诵重点）"
-              className="inline-flex items-center gap-1 px-2 h-7 rounded-full border-0 cursor-pointer shrink-0 font-medium"
+              className="inline-flex items-center gap-1 px-2 h-7 rounded-full border-0 cursor-pointer shrink-0 font-medium whitespace-nowrap"
               style={{
                 background: HIGHLIGHT_SWATCHES.find((s) => s.id === activeHl)?.bg ?? 'var(--hl-swatch-amber-bg)',
                 borderBottom: `1.5px solid ${HIGHLIGHT_SWATCHES.find((s) => s.id === activeHl)?.line ?? 'var(--hl-swatch-amber-line)'}`,
@@ -320,6 +349,7 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
               onClick={() => {
                 markToolbarTap();
                 setTableMenuOpen((v) => !v);
+                setSizeMenuOpen(false);
               }}
               aria-label="插入表格"
               title="插入表格"
@@ -356,6 +386,44 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
               <ArrowClockwise size={15} />
             </button>
           </div>
+
+          {sizeMenuOpen && (
+            <div
+              role="group"
+              aria-label="选择字号档位"
+              className="sm:hidden flex items-center gap-1 px-2 py-1 mb-1 rounded-full animate-pop-in"
+              style={{
+                background: 'var(--bg-subtle)',
+                border: '1px solid var(--hairline)',
+                fontSize: '13px',
+              }}
+            >
+              {SIZE_TIERS.map((tier) => {
+                const isActive = activeFormats.size === tier.id;
+                return (
+                  <button
+                    key={tier.id}
+                    type="button"
+                    onClick={() => {
+                      fire({ type: 'size', size: tier.id });
+                      setSizeMenuOpen(false);
+                    }}
+                    aria-label={tier.label}
+                    aria-pressed={isActive}
+                    className="px-2.5 h-7 rounded-full border-0 cursor-pointer shrink-0 font-medium whitespace-nowrap"
+                    style={{
+                      fontSize: '13px',
+                      background: isActive ? 'var(--accent-soft)' : 'transparent',
+                      color: isActive ? 'var(--accent)' : 'var(--ink-secondary)',
+                      fontWeight: isActive ? 600 : 500,
+                    }}
+                  >
+                    {tier.shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {tableMenuOpen && (
             <div

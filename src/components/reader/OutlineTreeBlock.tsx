@@ -264,7 +264,7 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
 
     return (
       <div key={node.id} className="select-text">
-        <div className="group flex items-start gap-1.5 py-1 rounded-md">
+        <div className="group flex items-start gap-1.5 py-1 rounded-md min-w-0 max-w-full">
           {hasChildren ? (
             <button
               type="button"
