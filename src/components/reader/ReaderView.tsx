@@ -64,6 +64,8 @@ import {
   createOutlineNodeId,
   extractEditableOutlineFromMarkdown,
   findOutlineNode,
+  insertBlockAtCursor,
+  insertBulletIntoNoteMarkdown,
   insertTableIntoBlocks,
   insertTableIntoNoteMarkdown,
   parseStructuredNoteToSegments,
@@ -711,7 +713,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const paragraphEditorsRef = useRef<Map<string, RichEditorHandle>>(new Map());
   const [autoFocusBlockId, setAutoFocusBlockId] = useState<string | null>(null);
   const [autoFocusAtEnd, setAutoFocusAtEnd] = useState(false);
-  const [autoFocusOutlineId, setAutoFocusOutlineId] = useState<string | null>(null);
+  const [autoFocusOutlineNodeId, setAutoFocusOutlineNodeId] = useState<string | null>(null);
   const focusSeqRef = useRef(0);
   const [focusRequest, setFocusRequest] = useState<{ id: string; offset?: number | 'end'; seq: number } | null>(null);
 
@@ -721,9 +723,20 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     draftBlocksRef.current = nextBlocks;
     setDraftBlocks(nextBlocks);
     setAutoFocusBlockId(null);
-    setAutoFocusOutlineId(null);
+    setAutoFocusOutlineNodeId(null);
     setFocusRequest(null);
   }, [activeChapter?.id, activeChapter?.structuredNoteMd, activeChapter?.blocks]);
+
+  useEffect(() => {
+    if (!editMode || !activeChapter || draftBlocks.length > 0) return;
+    const blankPara: RichBlock = {
+      id: `blk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      type: 'paragraph',
+      text: '',
+    };
+    draftBlocksRef.current = [blankPara];
+    setDraftBlocks([blankPara]);
+  }, [editMode, activeChapter?.id, draftBlocks.length]);
 
   const scheduleChapterSave = (patch: Partial<Chapter>) => {
     if (!activeChapter || !onUpdateChapter) return;
@@ -889,36 +902,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     }
   };
 
-  const handleAddBlock = (type: 'paragraph' | 'outline') => {
-    const newBlockId = `blk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-    const newBlock: RichBlock =
-      type === 'outline'
-        ? { id: newBlockId, type: 'outline', items: [{ id: createOutlineNodeId(), text: '', children: [] }] }
-        : { id: newBlockId, type: 'paragraph', text: '' };
-    const cur = draftBlocksRef.current;
-    const activeId = activeOutlineEditorRef.current?.id;
-    const activeIdx = activeId
-      ? cur.findIndex(
-          (b) => b.id === activeId || (b.type === 'outline' && findOutlineNode(b.items, activeId) !== null)
-        )
-      : -1;
-    const nextBlocks = [...cur];
-    if (activeIdx >= 0) {
-      nextBlocks.splice(activeIdx + 1, 0, newBlock);
-    } else {
-      nextBlocks.push(newBlock);
-    }
-    draftBlocksRef.current = nextBlocks;
-    setDraftBlocks(nextBlocks);
-    scheduleChapterSave({ blocks: nextBlocks });
-    if (type === 'paragraph') {
-      setAutoFocusAtEnd(false);
-      setAutoFocusBlockId(newBlockId);
-    } else {
-      setAutoFocusOutlineId(newBlockId);
-    }
-  };
-
   // Floating selection helper for manual highlighting
   const [pendingSelection, setPendingSelection] = useState<{
     blockId: string;
@@ -1070,6 +1053,54 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       } else {
         const nextBlocks = insertTableIntoBlocks(draftBlocksRef.current, tableBlock, liveEditor?.id, split);
         draftBlocksRef.current = nextBlocks;
+        setDraftBlocks(nextBlocks);
+        scheduleChapterSave({ blocks: nextBlocks });
+      }
+      return;
+    }
+
+    if (action.type === 'insertOutline') {
+      const liveEditor =
+        activeOutlineEditorRef.current && activeOutlineEditorRef.current.element.isConnected
+          ? activeOutlineEditorRef.current
+          : null;
+      const split = liveEditor?.splitAtCaret() ?? null;
+      if (
+        liveEditor &&
+        split &&
+        !split.isAtStart &&
+        !split.isAtEnd &&
+        split.beforeMarkdown.trim().length > 0 &&
+        split.afterMarkdown.trim().length > 0
+      ) {
+        liveEditor.setContent(split.beforeMarkdown);
+      }
+      if (viewMode === 'note' || (viewMode === 'split' && liveEditor?.id.startsWith('note-'))) {
+        const res = insertBulletIntoNoteMarkdown(
+          draftNoteMd,
+          activeChapter?.id ?? '',
+          liveEditor?.id,
+          liveEditor?.getText(),
+          split
+        );
+        setDraftNoteMd(res.markdown);
+        setAutoFocusOutlineNodeId(res.insertedNodeId);
+        scheduleChapterSave({ structuredNoteMd: res.markdown });
+      } else {
+        const firstNodeId = createOutlineNodeId();
+        const outlineBlock: RichBlock = {
+          id: `blk-${Date.now()}`,
+          type: 'outline',
+          items: [{ id: firstNodeId, text: '', children: [] }],
+        };
+        const nextBlocks = insertBlockAtCursor(
+          draftBlocksRef.current,
+          outlineBlock,
+          liveEditor?.id,
+          split
+        );
+        draftBlocksRef.current = nextBlocks;
+        setAutoFocusOutlineNodeId(firstNodeId);
         setDraftBlocks(nextBlocks);
         scheduleChapterSave({ blocks: nextBlocks });
       }
@@ -1632,7 +1663,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             items={blk.items}
             rootTitle={activeChapter?.title ?? book.title}
             editable={editMode}
-            initialEditingId={autoFocusOutlineId === blk.id ? blk.items[0]?.id : undefined}
+            initialEditingId={
+              autoFocusOutlineNodeId && findOutlineNode(blk.items, autoFocusOutlineNodeId)
+                ? autoFocusOutlineNodeId
+                : undefined
+            }
             expandSignal={expandSignal}
             collapseSignal={collapseSignal}
             onActiveEditorChange={(ed) => {
@@ -1945,6 +1980,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               rootTitle={activeChapter?.title ?? book.title}
               editable
               hideUtilityBar
+              initialEditingId={
+                autoFocusOutlineNodeId && findOutlineNode(editableOutlineNodes, autoFocusOutlineNodeId)
+                  ? autoFocusOutlineNodeId
+                  : undefined
+              }
               expandSignal={expandSignal}
               collapseSignal={collapseSignal}
               onActiveEditorChange={(ed) => {
@@ -2028,6 +2068,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                 rootTitle={activeChapter?.title ?? book.title}
                 editable
                 hideUtilityBar
+                initialEditingId={
+                  autoFocusOutlineNodeId && findOutlineNode(chunkNodes, autoFocusOutlineNodeId)
+                    ? autoFocusOutlineNodeId
+                    : undefined
+                }
                 expandSignal={expandSignal}
                 collapseSignal={collapseSignal}
                 onActiveEditorChange={(ed) => {
@@ -2324,28 +2369,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                   </h1>
                 )}
                 {draftBlocks.map(renderBlock)}
-                {editMode && (
-                  <div className="flex flex-wrap items-center gap-2.5 mt-6" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      type="button"
-                      onClick={() => handleAddBlock('outline')}
-                      className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full border-0 cursor-pointer"
-                      style={{ fontSize: '13px', background: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 500 }}
-                    >
-                      <Plus size={14} />
-                      <span>添加大纲树</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleAddBlock('paragraph')}
-                      className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full border-0 cursor-pointer"
-                      style={{ fontSize: '13px', background: 'var(--bg-subtle)', color: 'var(--ink-secondary)' }}
-                    >
-                      <Plus size={14} />
-                      <span>添加段落</span>
-                    </button>
-                  </div>
-                )}
               </article>
             )}
 

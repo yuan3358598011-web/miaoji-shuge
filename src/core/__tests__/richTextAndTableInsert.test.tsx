@@ -12,6 +12,8 @@ import {
 } from '../../components/reader/RichTextInline';
 import { RichEditable, type FormatApplyResult, type RichEditorHandle } from '../../components/reader/RichEditable';
 import {
+  insertBlockAtCursor,
+  insertBulletIntoNoteMarkdown,
   insertTableIntoBlocks,
   insertTableIntoNoteMarkdown,
   splitMarkdownNoteWithTables,
@@ -120,6 +122,50 @@ describe('Cursor-positioned table insertion', () => {
       isAtEnd: true,
     });
     expect(atEnd.map((b) => b.id)).toEqual(['p1', 'tbl-new', 'p2']);
+  });
+
+  it('splits paragraph cleanly when inserting an outline block mid-sentence via insertBlockAtCursor', () => {
+    const blocks: RichBlock[] = [
+      { id: 'p1', type: 'paragraph', text: '前半句后半句' },
+      { id: 'p2', type: 'paragraph', text: '结尾段落' },
+    ];
+    const sampleOutlineBlock: RichBlock = {
+      id: 'ol-new',
+      type: 'outline',
+      items: [{ id: 'on-1', text: '', children: [] }],
+    };
+
+    const midSplit = insertBlockAtCursor(blocks, sampleOutlineBlock, 'p1', {
+      beforeMarkdown: '前半句',
+      afterMarkdown: '后半句',
+      isAtStart: false,
+      isAtEnd: false,
+    });
+    expect(midSplit.map((b) => b.type)).toEqual(['paragraph', 'outline', 'paragraph', 'paragraph']);
+    expect(midSplit[0]).toMatchObject({ id: 'p1', type: 'paragraph', text: '前半句' });
+    expect(midSplit[1]).toMatchObject({ id: 'ol-new', type: 'outline' });
+    expect(midSplit[2]).toMatchObject({ type: 'paragraph', text: '后半句' });
+    expect(midSplit[3]).toMatchObject({ id: 'p2', type: 'paragraph', text: '结尾段落' });
+
+    const atStart = insertBlockAtCursor(blocks, sampleOutlineBlock, 'p1', {
+      beforeMarkdown: '',
+      afterMarkdown: '前半句后半句',
+      isAtStart: true,
+      isAtEnd: false,
+    });
+    expect(atStart.map((b) => b.id)).toEqual(['ol-new', 'p1', 'p2']);
+
+    const atEnd = insertBlockAtCursor(blocks, sampleOutlineBlock, 'p1', {
+      beforeMarkdown: '前半句后半句',
+      afterMarkdown: '',
+      isAtStart: false,
+      isAtEnd: true,
+    });
+    expect(atEnd.map((b) => b.id)).toEqual(['p1', 'ol-new', 'p2']);
+
+    const noteRes = insertBulletIntoNoteMarkdown('## 第一章\n- 第一点\n- 第二点', 'ch1', 'note-ch1-1');
+    expect(noteRes.markdown).toBe('## 第一章\n- 第一点\n- \n- 第二点');
+    expect(noteRes.insertedNodeId).toBe('note-ch1-2');
   });
 
   it('inserts Markdown table right after the active line/segment in note mode', () => {

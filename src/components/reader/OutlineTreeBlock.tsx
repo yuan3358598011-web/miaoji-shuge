@@ -92,6 +92,10 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
   }, [collapseSignal]);
 
   useEffect(() => {
+    if (initialEditingId) setEditingId(initialEditingId);
+  }, [initialEditingId]);
+
+  useEffect(() => {
     if (editingNoteId && noteInputRef.current) {
       noteInputRef.current.focus();
     }
@@ -307,7 +311,7 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
                 editable
                 autoFocus
                 focusAtEnd
-                placeholder="输入内容…"
+                placeholder=""
                 className={isTopBranch ? 'font-semibold' : ''}
                 onCommit={(val) => {
                   if (val !== node.text) {
@@ -578,7 +582,7 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
         {visibleRoots.map((node) => renderNode(node, 0))}
       </div>
 
-      {editable && !hideUtilityBar && (
+      {editable && !hideUtilityBar && visibleRoots.length === 0 && (
         <button
           type="button"
           onClick={handleAddRootNode}

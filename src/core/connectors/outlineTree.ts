@@ -98,9 +98,9 @@ export function parseStructuredNoteToSegments(
     }
 
     // Bullet item (`- `, `* `, or `1. `)
-    const bulletMatch = trimmed.match(/^(?:[-*]|\d+\.)\s+(.+)$/);
+    const bulletMatch = trimmed.match(/^(?:[-*]|\d+\.)(?:\s+(.*))?$/);
     if (bulletMatch) {
-      const body = bulletMatch[1];
+      const body = bulletMatch[1] ?? '';
       const node: StructuredOutlineNode = {
         id: `note-${chapterId}-${i}`,
         text: body,
@@ -604,9 +604,159 @@ export function insertTableIntoNoteMarkdown(
   return md.trimEnd() ? `${md.trimEnd()}\n\n${mdTable}\n` : `${mdTable}\n`;
 }
 
-export function insertTableIntoBlocks(
+export function spliceMarkdownBulletAtLine(
+  md: string,
+  targetLineIdx: number,
+  split?: CaretSplitInfo | null
+): { markdown: string; insertedLineIdx: number } {
+  const lines = md.split(/\r?\n/);
+  if (targetLineIdx < 0 || targetLineIdx >= lines.length) {
+    const trimmedEnd = md.trimEnd();
+    if (!trimmedEnd) {
+      return { markdown: '- ', insertedLineIdx: 0 };
+    }
+    const nextLines = [...trimmedEnd.split(/\r?\n/), '- '];
+    return { markdown: nextLines.join('\n'), insertedLineIdx: nextLines.length - 1 };
+  }
+
+  const rawLine = lines[targetLineIdx];
+  const indentMatch = rawLine.match(/^(\s*)/);
+  const indent = indentMatch?.[1] ?? '';
+
+  if (split) {
+    if (split.isAtStart && split.afterMarkdown.trim().length > 0) {
+      const nextLines = [...lines];
+      nextLines.splice(targetLineIdx, 0, `${indent}- `);
+      return { markdown: nextLines.join('\n'), insertedLineIdx: targetLineIdx };
+    }
+    if (
+      !split.isAtStart &&
+      !split.isAtEnd &&
+      split.beforeMarkdown.trim().length > 0 &&
+      split.afterMarkdown.trim().length > 0
+    ) {
+      const bulletMatch = rawLine.match(/^(\s*(?:[-*•+]|\d+\.)\s+)/);
+      const headingMatch = !bulletMatch ? rawLine.match(/^(\s*#{1,6}\s+)/) : null;
+      const linePrefix = bulletMatch?.[1] ?? headingMatch?.[1] ?? `${indent}- `;
+      const firstLine = `${linePrefix}${split.beforeMarkdown.trimEnd()}`;
+      const secondLine = `${indent}- ${split.afterMarkdown.trimStart()}`;
+      const nextLines = [...lines];
+      nextLines.splice(targetLineIdx, 1, firstLine, `${indent}- `, secondLine);
+      return { markdown: nextLines.join('\n'), insertedLineIdx: targetLineIdx + 1 };
+    }
+  }
+
+  let insertAt = targetLineIdx + 1;
+  while (insertAt < lines.length && /^注[:：]\s*/.test(lines[insertAt].trim())) {
+    insertAt += 1;
+  }
+  const nextLines = [...lines];
+  nextLines.splice(insertAt, 0, `${indent}- `);
+  return { markdown: nextLines.join('\n'), insertedLineIdx: insertAt };
+}
+
+export function insertBulletIntoNoteMarkdown(
+  md: string,
+  chapterId: string,
+  activeEditorId?: string,
+  activeEditorText?: string,
+  split?: CaretSplitInfo | null
+): { markdown: string; insertedNodeId: string } {
+  if (!md.trim()) {
+    return { markdown: '- ', insertedNodeId: `note-${chapterId}-0` };
+  }
+
+  const chunks = splitMarkdownNoteWithTables(md);
+  const hasTables = chunks.some((c) => c.kind === 'table');
+
+  if (!hasTables) {
+    if (activeEditorId) {
+      const prefix = `note-${chapterId}-`;
+      if (activeEditorId.startsWith(prefix)) {
+        const lineIdx = Number(activeEditorId.slice(prefix.length));
+        if (Number.isInteger(lineIdx) && lineIdx >= 0) {
+          const res = spliceMarkdownBulletAtLine(md, lineIdx, split);
+          return { markdown: res.markdown, insertedNodeId: `note-${chapterId}-${res.insertedLineIdx}` };
+        }
+      }
+    }
+    const cleanNeedle = activeEditorText?.trim();
+    if (cleanNeedle) {
+      const lines = md.split(/\r?\n/);
+      const matchedIdx = lines.findIndex((l) => stripBulletPrefix(l) === cleanNeedle);
+      if (matchedIdx >= 0) {
+        const res = spliceMarkdownBulletAtLine(md, matchedIdx, split);
+        return { markdown: res.markdown, insertedNodeId: `note-${chapterId}-${res.insertedLineIdx}` };
+      }
+    }
+    const lines = md.trimEnd().split(/\r?\n/);
+    const nextMd = `${lines.join('\n')}\n- `;
+    return { markdown: nextMd, insertedNodeId: `note-${chapterId}-${lines.length}` };
+  }
+
+  const serializeChunk = (c: NoteWithTableChunk): string => {
+    if (c.kind === 'outline') return c.markdown;
+    const head = `| ${c.headers.join(' | ')} |`;
+    const sep = `| ${c.headers.map(() => '---').join(' | ')} |`;
+    const body = c.rows.map((r) => `| ${r.join(' | ')} |`);
+    return [head, sep, ...body].join('\n');
+  };
+
+  if (activeEditorId) {
+    for (let ci = 0; ci < chunks.length; ci += 1) {
+      const chunk = chunks[ci];
+      if (chunk.kind !== 'outline') continue;
+      const prefix = `note-${chapterId}-c${ci}-`;
+      if (activeEditorId.startsWith(prefix)) {
+        const localLineIdx = Number(activeEditorId.slice(prefix.length));
+        if (Number.isInteger(localLineIdx) && localLineIdx >= 0) {
+          const res = spliceMarkdownBulletAtLine(chunk.markdown, localLineIdx, split);
+          const updated = chunks.map((c, idx) =>
+            idx === ci && c.kind === 'outline'
+              ? { kind: 'outline' as const, markdown: res.markdown }
+              : c
+          );
+          return {
+            markdown: updated.map(serializeChunk).join('\n\n'),
+            insertedNodeId: `note-${chapterId}-c${ci}-${res.insertedLineIdx}`,
+          };
+        }
+      }
+    }
+  }
+
+  const cleanNeedle = activeEditorText?.trim();
+  if (cleanNeedle) {
+    for (let ci = 0; ci < chunks.length; ci += 1) {
+      const chunk = chunks[ci];
+      if (chunk.kind !== 'outline') continue;
+      const lines = chunk.markdown.split(/\r?\n/);
+      const matchedIdx = lines.findIndex((l) => stripBulletPrefix(l) === cleanNeedle);
+      if (matchedIdx >= 0) {
+        const res = spliceMarkdownBulletAtLine(chunk.markdown, matchedIdx, split);
+        const updated = chunks.map((c, idx) =>
+          idx === ci && c.kind === 'outline'
+            ? { kind: 'outline' as const, markdown: res.markdown }
+            : c
+        );
+        return {
+          markdown: updated.map(serializeChunk).join('\n\n'),
+          insertedNodeId: `note-${chapterId}-c${ci}-${res.insertedLineIdx}`,
+        };
+      }
+    }
+  }
+
+  const lines = md.trimEnd().split(/\r?\n/);
+  return {
+    markdown: `${lines.join('\n')}\n- `,
+    insertedNodeId: `note-${chapterId}-${lines.length}`,
+  };
+}
+
+export function insertBlockAtCursor(
   blocks: RichBlock[],
-  tableBlock: RichBlock,
+  newBlock: RichBlock,
   activeEditorId?: string,
   split?: CaretSplitInfo | null
 ): RichBlock[] {
@@ -619,7 +769,7 @@ export function insertTableIntoBlocks(
       const target = next[idx];
       if (target.type === 'paragraph' && target.id === activeEditorId && split) {
         if (split.isAtStart && split.afterMarkdown.trim().length > 0) {
-          next.splice(idx, 0, tableBlock);
+          next.splice(idx, 0, newBlock);
           return next;
         }
         if (
@@ -637,15 +787,24 @@ export function insertTableIntoBlocks(
             type: 'paragraph',
             text: split.afterMarkdown,
           };
-          next.splice(idx, 1, beforeParagraph, tableBlock, afterParagraph);
+          next.splice(idx, 1, beforeParagraph, newBlock, afterParagraph);
           return next;
         }
       }
-      next.splice(idx + 1, 0, tableBlock);
+      next.splice(idx + 1, 0, newBlock);
       return next;
     }
   }
-  next.push(tableBlock);
+  next.push(newBlock);
   return next;
+}
+
+export function insertTableIntoBlocks(
+  blocks: RichBlock[],
+  tableBlock: RichBlock,
+  activeEditorId?: string,
+  split?: CaretSplitInfo | null
+): RichBlock[] {
+  return insertBlockAtCursor(blocks, tableBlock, activeEditorId, split);
 }
 

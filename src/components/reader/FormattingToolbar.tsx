@@ -22,6 +22,7 @@ import {
   CaretDown,
   Cards,
   StackSimple,
+  TreeStructure,
 } from '@phosphor-icons/react';
 
 export type HighlightSwatch = 'amber' | 'teal' | 'crimson' | 'slate';
@@ -87,6 +88,7 @@ export type InlineFormatAction =
   | { type: 'size'; size: TextSizeTier }
   | { type: 'color'; color: 'default' | 'teal' | 'crimson' | 'amber' }
   | { type: 'insertTable'; rows: number; cols: number }
+  | { type: 'insertOutline' }
   | { type: 'addChild' }
   | { type: 'toggleNote' }
   | { type: 'indent' }
@@ -389,6 +391,16 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
               style={{ color: tableMenuOpen ? 'var(--accent)' : 'var(--ink-secondary)' }}
             >
               <TableIcon size={16} />
+            </button>
+            <button
+              type="button"
+              onClick={() => fire({ type: 'insertOutline' })}
+              aria-label="插入分点大纲"
+              title="在光标处插入多级分点大纲"
+              className={iconBtnClass}
+              style={{ color: 'var(--ink-secondary)' }}
+            >
+              <TreeStructure size={16} />
             </button>
             <button type="button" onClick={() => fire({ type: 'code' })} aria-label="行内代码" aria-pressed={activeFormats.code} title="行内代码或公式" className={iconBtnClass} style={activeStyle(activeFormats.code, 'var(--ink-secondary)')}>
               <Code size={16} />
