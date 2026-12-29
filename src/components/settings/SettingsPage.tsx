@@ -110,15 +110,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </h1>
       </header>
 
-      {/* 1. AI 模型引擎与钱包护栏 */}
+      {/* 1. AI 模型与预算保护 */}
       <div className="animate-choreo-item" style={{ animationDelay: '180ms' }}>
         <SettingsGroup
-          title="AI 模型引擎与钱包护栏"
-          footer="默认开启硬熔断预算保护与 KV-Cache 静态前缀复用，避免意外超额扣费。"
+          title="AI 模型与预算保护"
+          footer="默认开启每日预算上限与智能缓存省钱保护，避免意外超额扣费。"
         >
           <SettingsRow
             icon={<Cpu size={20} weight="regular" />}
-            title="模型接口与预算护栏"
+            title="模型接口与每日预算"
             subtitle={usageSummary}
             value={activeProvider ? `${activeProvider.name}` : '未配置'}
             onClick={() => setActiveSheet('ai')}
@@ -127,13 +127,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </SettingsGroup>
       </div>
 
-      {/* 2. 技能包工坊 */}
+      {/* 2. 整理技能包 */}
       <div className="animate-choreo-item" style={{ animationDelay: '270ms' }}>
-        <SettingsGroup title="技能包工坊 (SKILL.md)">
+        <SettingsGroup title="整理技能包">
           <SettingsRow
             icon={<Sliders size={20} weight="regular" />}
             title="当前默认技能包"
-            subtitle="已内置 4 套 GitHub 开源学习与制卡技能"
+            subtitle="已内置多套开源学习与制卡规范"
             value={activeSkill?.name ?? '未选择'}
             onClick={() => setActiveSheet('skills')}
             showDivider={false}
@@ -141,19 +141,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </SettingsGroup>
       </div>
 
-      {/* 3. 数据源连接器 */}
+      {/* 3. 外部笔记导入与连接 */}
       <div className="animate-choreo-item" style={{ animationDelay: '360ms' }}>
-        <SettingsGroup title="数据源连接器">
+        <SettingsGroup title="外部笔记连接">
           <SettingsRow
             icon={<BookOpenText size={20} weight="regular" />}
-            title="幕布 (Mubu)"
-            subtitle="导入 .html / .opml 或拉取公开分享链接"
+            title="幕布"
+            subtitle="导入 .html / .opml 文件或拉取公开分享链接"
             onClick={() => setActiveSheet('mubu')}
           />
           <SettingsRow
             icon={<Database size={20} weight="regular" />}
             title="Obsidian"
-            subtitle="导入 Markdown 笔记、回写高亮或连接 Local REST API"
+            subtitle="导入本地 Markdown 笔记、回写重点或连接桌面端"
             onClick={() => setActiveSheet('obsidian')}
             showDivider={false}
           />
@@ -165,23 +165,23 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         <SettingsGroup title="同步与备份">
           <SettingsRow
             icon={<HardDrives size={20} weight="regular" />}
-            title="本地备份与 WebDAV 同步"
-            subtitle="导出 .rembook.zip（自动剥离密钥）或同步至坚果云"
+            title="本地备份与网盘同步"
+            subtitle="导出本地备份包（自动移除密钥）或同步至坚果云"
             onClick={() => setActiveSheet('backup')}
           />
           <SettingsRow
             icon={<Cloud size={20} weight="regular" />}
-            title="官方云同步（预留接口）"
-            subtitle="CloudServerSyncAdapter 契约配置"
+            title="官方云同步"
+            subtitle="多端自动同步服务（即将上线）"
             onClick={() => setActiveSheet('cloud')}
             showDivider={false}
           />
         </SettingsGroup>
       </div>
 
-      {/* 5. 外观主题与插件扩展底座 */}
+      {/* 5. 外观主题与扩展 */}
       <div className="animate-choreo-item" style={{ animationDelay: '540ms' }}>
-        <SettingsGroup title="外观主题与插件扩展底座">
+        <SettingsGroup title="外观主题与扩展">
           <div
             className="px-4 py-3.5"
             style={{ borderBottom: '0.5px solid var(--hairline)' }}
@@ -199,11 +199,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   <button
                     key={theme.id}
                     type="button"
-                    onClick={() => onUpdateSettings({ theme: theme.id })}
+                    onClick={() =>
+                      onUpdateSettings({
+                        theme: theme.id,
+                        ...(settings.followSystemDark ? { followSystemDark: false } : {}),
+                      })
+                    }
                     className="px-3 py-2.5 rounded-xl border-0 cursor-pointer flex items-center gap-2 transition-colors"
                     style={{
                       fontSize: '13px',
-                      background: active ? 'var(--accent-soft)' : 'var(--bg-canvas)',
+                      background: active ? 'var(--accent-soft)' : 'var(--bg-subtle)',
                       color: active ? 'var(--accent)' : 'var(--ink-primary)',
                       fontWeight: active ? 600 : 400,
                     }}
@@ -221,7 +226,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
           <SettingsRow
             title="跟随系统深色模式"
-            subtitle="系统处于深色外观时自动切换至暗夜翡翠"
+            subtitle="系统切换深色时自动切至暗夜翡翠（手动选主题后自动关闭）"
             rightElement={
               <button
                 type="button"
@@ -248,8 +253,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
           <SettingsRow
             icon={<PuzzlePiece size={20} weight="regular" />}
-            title="插件扩展底座"
-            subtitle="查看 sandbox-js 与 mcp-http 预留钩子"
+            title="扩展插件"
+            subtitle="管理本地与外部扩展能力"
             onClick={() => setActiveSheet('plugins')}
             showDivider={false}
           />

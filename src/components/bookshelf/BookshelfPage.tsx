@@ -62,6 +62,7 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
   const [wheelOpen, setWheelOpen] = useState(false);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [activeMenuBook, setActiveMenuBook] = useState<Book | null>(null);
+  const [confirmDeleteBook, setConfirmDeleteBook] = useState<Book | null>(null);
 
   const tagOptions = useMemo(() => {
     const set = new Set<string>();
@@ -401,14 +402,54 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  onDeleteBook(activeMenuBook.id);
+                  const target = activeMenuBook;
                   setActiveMenuBook(null);
+                  setConfirmDeleteBook(target);
                 }}
                 className="w-full flex items-center gap-3 px-4 py-3.5 bg-transparent border-0 text-left cursor-pointer"
                 style={{ borderTop: '0.5px solid var(--hairline)', fontSize: '15px', color: 'var(--danger)' }}
               >
                 <Trash size={20} />
                 <span>从书架移除</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </BottomSheet>
+
+      <BottomSheet
+        open={Boolean(confirmDeleteBook)}
+        onClose={() => setConfirmDeleteBook(null)}
+        title="移除书目确认"
+        detent="half"
+      >
+        {confirmDeleteBook && (
+          <div className="space-y-5">
+            <p className="m-0 leading-relaxed" style={{ fontSize: '15px', color: 'var(--ink-primary)' }}>
+              确定将「<strong>{confirmDeleteBook.title}</strong>」从书架永久移除吗？
+            </p>
+            <p className="m-0" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
+              将同时清空该书的 {confirmDeleteBook.chapterCount} 个章节、{confirmDeleteBook.highlightCount} 处重点及关联闪卡，移除后无法恢复。
+            </p>
+            <div className="flex items-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteBook(null)}
+                className="flex-1 h-11 rounded-full border-0 cursor-pointer font-medium"
+                style={{ background: 'var(--bg-subtle)', color: 'var(--ink-primary)', fontSize: '15px' }}
+              >
+                保留书目
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteBook(confirmDeleteBook.id);
+                  setConfirmDeleteBook(null);
+                }}
+                className="flex-1 h-11 rounded-full border-0 cursor-pointer font-medium"
+                style={{ background: 'var(--danger)', color: '#FFFFFF', fontSize: '15px' }}
+              >
+                确认移除
               </button>
             </div>
           </div>

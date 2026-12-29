@@ -11,6 +11,9 @@ export default defineConfig({
     assetsInlineLimit: 4096,
   },
   server: {
+    fs: {
+      strict: false,
+    },
     watch: {
       ignored: ['**/harmonyos/**', '**/dist/**', '**/*.tsbuildinfo', '**/.agents/**', '**/.claude/**'],
     },

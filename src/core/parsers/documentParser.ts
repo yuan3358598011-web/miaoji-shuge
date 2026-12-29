@@ -357,8 +357,13 @@ export async function parseUploadedFile(file: File): Promise<ParsedDocumentBundl
       return parseObsidianMarkdown(await file.text(), file.name);
     case 'txt':
       return parsePlainText(await file.text(), file.name);
-    case 'opml':
-      return parseMubuOpml(await file.text(), file.name);
+    case 'opml': {
+      const xml = await file.text();
+      if (xml.length > 150_000) {
+        await new Promise((resolve) => setTimeout(resolve, 16));
+      }
+      return parseMubuOpml(xml, file.name);
+    }
     case 'html':
       return parseMubuHtml(await file.text(), file.name, 'mubu');
     case 'docx':

@@ -37,7 +37,12 @@ import type {
 import { OutlineTreeBlock } from './OutlineTreeBlock';
 import { RichEditable, type RichEditorHandle } from './RichEditable';
 import { MindMapView } from './MindMapView';
-import { FormattingToolbar, type InlineFormatAction } from './FormattingToolbar';
+import {
+  DEFAULT_ACTIVE_FORMATS,
+  FormattingToolbar,
+  type ActiveFormatState,
+  type InlineFormatAction,
+} from './FormattingToolbar';
 import { KnowledgeSidebar } from './KnowledgeSidebar';
 import {
   buildKnowledgeLinkIndex,
@@ -282,8 +287,44 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const activeOutlineEditorRef = useRef<RichEditorHandle | null>(null);
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const [toolbarCollapsed, setToolbarCollapsed] = useState(false);
+  const [activeFormats, setActiveFormats] = useState<ActiveFormatState>(DEFAULT_ACTIVE_FORMATS);
   const [expandSignal, setExpandSignal] = useState(0);
   const [collapseSignal, setCollapseSignal] = useState(0);
+
+  // Sync toolbar active-format highlight with live cursor/selection
+  useEffect(() => {
+    if (!editMode) return;
+    const syncFormats = () => {
+      const ed = activeOutlineEditorRef.current;
+      if (!ed) {
+        setActiveFormats(DEFAULT_ACTIVE_FORMATS);
+        return;
+      }
+      setActiveFormats(ed.getActiveFormats());
+    };
+    document.addEventListener('selectionchange', syncFormats);
+    document.addEventListener('keyup', syncFormats);
+    document.addEventListener('mouseup', syncFormats);
+    return () => {
+      document.removeEventListener('selectionchange', syncFormats);
+      document.removeEventListener('keyup', syncFormats);
+      document.removeEventListener('mouseup', syncFormats);
+    };
+  }, [editMode]);
+
+  // Narrow viewport (<768px) automatically falls back from split mode to source mode
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const handleNarrow = () => {
+      if (mq.matches) {
+        setViewMode((prev) => (prev === 'split' ? 'source' : prev));
+      }
+    };
+    handleNarrow();
+    mq.addEventListener?.('change', handleNarrow);
+    return () => mq.removeEventListener?.('change', handleNarrow);
+  }, []);
 
   // If opened explicitly in edit mode and currently locked, unlock for this session
   useEffect(() => {
@@ -567,7 +608,10 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     }
 
     const editor = activeOutlineEditorRef.current;
-    if (!editor) return;
+    if (!editor) {
+      showWikiToast('请先点击需要编辑的段落或大纲节点');
+      return;
+    }
 
     if (action.type === 'addChild') { editor.addChild?.(); return; }
     if (action.type === 'indent') { editor.indent?.(); return; }
@@ -580,6 +624,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     if (action.type === 'redo') { editor.redo?.(); return; }
 
     const res = editor.applyFormat(action);
+    if (res?.noSelection) {
+      showWikiToast('请先选中文字再设置格式');
+      return;
+    }
+    setActiveFormats(editor.getActiveFormats());
     if (
       action.type === 'highlight' &&
       activeChapter &&
@@ -1561,7 +1610,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           ]}
         />
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
           {editMode && noteViewStyle !== 'mindmap' && (
             <button
               type="button"
@@ -1590,35 +1639,36 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               onClick={() => setPdfOpen(true)}
               aria-label="对照原页"
               title="对照原页"
-              className="w-9 h-9 rounded-full flex items-center justify-center border-0 bg-transparent cursor-pointer"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center border-0 bg-transparent cursor-pointer"
               style={{ color: 'var(--ink-secondary)' }}
             >
-              <FilePdf size={20} />
+              <FilePdf size={19} />
             </button>
           )}
           <button
             type="button"
             onClick={() => setTypoOpen(true)}
             aria-label="字体与排版"
-            className="w-9 h-9 rounded-full flex items-center justify-center border-0 bg-transparent cursor-pointer"
+            className="w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center border-0 bg-transparent cursor-pointer"
             style={{ color: 'var(--ink-secondary)' }}
           >
-            <TextAa size={20} />
+            <TextAa size={19} />
           </button>
           <button
             type="button"
             onClick={() => setTocOpen(true)}
             aria-label="目录"
-            className="w-9 h-9 rounded-full flex items-center justify-center border-0 bg-transparent cursor-pointer"
+            className="w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center border-0 bg-transparent cursor-pointer"
             style={{ color: 'var(--ink-secondary)' }}
           >
-            <List size={20} />
+            <List size={19} />
           </button>
         </div>
         </div>
         <FormattingToolbar
           visible={editMode && !toolbarCollapsed && noteViewStyle !== 'mindmap'}
           onAction={handleFormatAction}
+          activeFormats={activeFormats}
         />
       </header>
 
@@ -1629,13 +1679,16 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           const sel = window.getSelection()?.toString().trim();
           if (!sel) setChromeVisible((v) => !v);
         }}
-        className={`reader-prose flex-1 w-full overflow-y-auto px-6 pt-5 pb-32 ${
+        className={`reader-prose flex-1 w-full overflow-y-auto px-4 sm:px-6 pt-5 pb-32 ${
           settings.readerFontFamily === 'serif' ? 'font-serif-editorial' : ''
         }`}
-        style={{
-          fontSize: `${settings.readerFontSize}px`,
-          color: 'var(--ink-primary)',
-        }}
+        style={
+          {
+            fontSize: `${settings.readerFontSize}px`,
+            '--reader-font-size': `${settings.readerFontSize}px`,
+            color: 'var(--ink-primary)',
+          } as React.CSSProperties
+        }
       >
         <div
           className={`mx-auto ${

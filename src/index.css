@@ -622,9 +622,12 @@ button:not(:disabled):not(.no-press-scale):active {
   }
 }
 
-/* Inline rich Markdown formatting tokens (zero box breaks, true inline flow) */
-.fmt-sm { font-size: 0.88em; opacity: 0.88; }
-.fmt-lg { font-size: 1.15em; font-weight: 600; }
+/* Inline rich Markdown formatting tokens (zero box breaks, true inline flow)
+   5 discrete size tiers anchored to --reader-font-size so sizes never compound */
+.fmt-sm { font-size: max(13px, calc(var(--reader-font-size, 18px) * 0.86)); }
+.fmt-md { font-size: calc(var(--reader-font-size, 18px) * 1.12); font-weight: 500; }
+.fmt-lg { font-size: calc(var(--reader-font-size, 18px) * 1.24); font-weight: 600; }
+.fmt-xl { font-size: calc(var(--reader-font-size, 18px) * 1.4); font-weight: 700; }
 .fmt-u  { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
 .fmt-s  { text-decoration: line-through; opacity: 0.72; }
 .fmt-i  { font-style: italic; }

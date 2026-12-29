@@ -150,8 +150,16 @@ export const KnowledgeSidebar: React.FC<KnowledgeSidebarProps> = ({
         <div className="flex-1 overflow-y-auto px-3 pb-4">
           {query.trim() ? (
             searchResults.length === 0 ? (
-              <div className="py-12 text-center" style={{ fontSize: '13px', color: 'var(--ink-tertiary)' }}>
-                未找到匹配「{query.trim()}」的知识点
+              <div className="py-12 px-4 text-center flex flex-col items-center gap-3" style={{ fontSize: '13px', color: 'var(--ink-tertiary)' }}>
+                <span>未找到匹配「{query.trim()}」的章节或知识点</span>
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  className="px-3 h-8 rounded-full border-0 cursor-pointer"
+                  style={{ background: 'var(--bg-subtle)', color: 'var(--ink-primary)', fontSize: '13px' }}
+                >
+                  清空搜索
+                </button>
               </div>
             ) : (
               <div className="space-y-0.5">
