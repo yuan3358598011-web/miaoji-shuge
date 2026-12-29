@@ -25,6 +25,7 @@ export interface RichEditorHandle {
   getCleanText: () => string;
   hasSelection: () => boolean;
   getSelectedText: () => string;
+  getSelectionOffsets: () => { start: number; end: number } | null;
   getSelectionRect: () => DOMRect | null;
   saveSelection: () => void;
   restoreSelection: () => boolean;
@@ -499,6 +500,23 @@ export const RichEditable: React.FC<RichEditableProps> = ({
         return savedRangeRef.current.toString();
       }
       return '';
+    },
+    getSelectionOffsets: () => {
+      const root = elRef.current;
+      if (!root || !root.isConnected) return null;
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0) {
+        const r = sel.getRangeAt(0);
+        if (root.contains(r.commonAncestorContainer)) {
+          const start = getCleanOffset(root, r.startContainer, r.startOffset);
+          const end = getCleanOffset(root, r.endContainer, r.endOffset);
+          return { start, end: Math.max(start, end) };
+        }
+      }
+      if (savedOffsetsRef.current) {
+        return { ...savedOffsetsRef.current };
+      }
+      return null;
     },
     getSelectionRect: () => {
       const root = elRef.current;

@@ -34,6 +34,7 @@ import type {
   AppSettings,
   Book,
   Chapter,
+  Flashcard,
   Highlight,
   HighlightDensity,
   OutlineNode,
@@ -74,10 +75,16 @@ import {
   stripSentenceIdsFromNote,
   type ChapterRunProgress,
 } from '../../core/ai/aiPipeline';
+import {
+  buildMultiClozeCard,
+  extractInlineHighlightSpans,
+  extractSentenceAroundSelection,
+} from '../../core/memory/clozeBuilder';
 import { BottomSheet } from '../ui/BottomSheet';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import type { GlobalProgressTask } from '../ui/FloatingProgressRing';
 import { PdfPageSheet } from './PdfPageSheet';
+import { FlashcardEditorSheet } from '../study/FlashcardEditorSheet';
 
 interface ReaderViewProps {
   book: Book;
@@ -94,7 +101,17 @@ interface ReaderViewProps {
   onAddManualHighlight: (chapterId: string, blockId: string, text: string, startOffset: number, endOffset: number) => void;
   onRemoveHighlight: (highlightId: string) => void;
   onClearHighlightsBySource?: (chapterId: string, source: Highlight['source']) => Promise<void> | void;
-  onCreateFlashcardFromText: (chapterId: string, front: string, back: string) => void;
+  onCreateFlashcardFromText: (
+    chapterId: string,
+    front: string,
+    back: string,
+    sourceExcerpt?: string
+  ) => Promise<Flashcard | null> | void;
+  onUpdateFlashcard?: (
+    cardId: string,
+    patch: { front: string; back: string; sourceExcerpt?: string }
+  ) => Promise<void> | void;
+  onDeleteFlashcard?: (cardId: string) => Promise<void> | void;
   onRunRuleHighlight: (chapter: Chapter, density: HighlightDensity) => Promise<{ addedCount: number } | void>;
   onRunAiOrganize: (
     chapters: Chapter[],
@@ -202,6 +219,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   onRemoveHighlight,
   onClearHighlightsBySource,
   onCreateFlashcardFromText,
+  onUpdateFlashcard,
+  onDeleteFlashcard,
   onRunRuleHighlight,
   onRunAiOrganize,
   onOpenAiSetup,
@@ -231,6 +250,9 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const [tocOpen, setTocOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [wikiToast, setWikiToast] = useState('');
+  const [toastActionCard, setToastActionCard] = useState<Flashcard | null>(null);
+  const [lastCreatedCard, setLastCreatedCard] = useState<Flashcard | null>(null);
+  const [editingCard, setEditingCard] = useState<Flashcard | null>(null);
   const wikiToastTimerRef = useRef<number | null>(null);
 
   const libraryBooks = useMemo(() => allBooks ?? [book], [allBooks, book]);
@@ -246,10 +268,17 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     [knowledgeLinkIndex, activeChapter?.id]
   );
 
-  const showWikiToast = (msg: string) => {
+  const showWikiToast = (msg: string, actionCard?: Flashcard | null) => {
     setWikiToast(msg);
+    setToastActionCard(actionCard ?? null);
     if (wikiToastTimerRef.current) window.clearTimeout(wikiToastTimerRef.current);
-    wikiToastTimerRef.current = window.setTimeout(() => setWikiToast(''), 2600);
+    wikiToastTimerRef.current = window.setTimeout(
+      () => {
+        setWikiToast('');
+        setToastActionCard(null);
+      },
+      actionCard ? 4500 : 2600
+    );
   };
 
   const handleWikiLinkClick = (rawTarget: string) => {
@@ -517,7 +546,9 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     }
   }, [book.id, activeChapter?.id]);
 
-  // Global Ctrl/Cmd + L (lock) and Ctrl/Cmd + / (collapse toolbar) shortcuts
+  const handleFormatActionRef = useRef<(action: InlineFormatAction) => void>(() => {});
+
+  // Global Ctrl/Cmd + L (lock), Ctrl/Cmd + / (collapse toolbar), and Ctrl/Cmd + Shift + K (make card) shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
@@ -526,11 +557,19 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       } else if ((e.ctrlKey || e.metaKey) && e.key === '/') {
         e.preventDefault();
         setToolbarCollapsed((v) => !v);
+      } else if (
+        editMode &&
+        (e.ctrlKey || e.metaKey) &&
+        e.shiftKey &&
+        e.key.toLowerCase() === 'k'
+      ) {
+        e.preventDefault();
+        handleFormatActionRef.current({ type: 'makeCard' });
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [settings.editorLocked, onUpdateSettings]);
+  }, [editMode, settings.editorLocked, onUpdateSettings]);
 
   const [selectedSkillId, setSelectedSkillId] = useState(settings.activeSkillId || skills[0]?.id || '');
   const [runScope, setRunScope] = useState<'chapter' | 'selected' | 'book'>('chapter');
@@ -676,6 +715,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     text: string;
     startOffset: number;
     endOffset: number;
+    fullText: string;
   } | null>(null);
 
   const handleCloseReader = () => {
@@ -848,6 +888,67 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       return;
     }
 
+    if (action.type === 'makeCard' || action.type === 'makeMultiClozeCard') {
+      if (!activeChapter) return;
+      const cleanText = editor.getCleanText();
+      const rawMarkdown = editor.getText();
+      const runMultiCloze = () => {
+        const blockHighlights = chapterHighlights
+          .filter((h) => h.blockId === editor.id)
+          .map((h) => ({ text: h.text, start: h.startOffset, end: h.endOffset }));
+        const inlineSpans = extractInlineHighlightSpans(rawMarkdown).map((s) => ({
+          text: s.text,
+          start: s.start,
+          end: s.end,
+        }));
+        const built = buildMultiClozeCard(cleanText, [...blockHighlights, ...inlineSpans]);
+        if (built.blankCount === 0) {
+          return null;
+        }
+        void Promise.resolve(
+          onCreateFlashcardFromText(activeChapter.id, built.front, built.back, built.sourceExcerpt)
+        ).then((created) => {
+          if (created) setLastCreatedCard(created);
+          showWikiToast(`已将本段 ${built.blankCount} 处挖空合并为 1 张闪卡`, created ?? null);
+        });
+        return built;
+      };
+
+      if (action.type === 'makeMultiClozeCard') {
+        const res = runMultiCloze();
+        if (!res) {
+          showWikiToast('当前段落暂无高亮，请先划重点或选中词语制卡');
+        }
+        return;
+      }
+
+      const offsets = editor.getSelectionOffsets();
+      if (offsets && offsets.end > offsets.start) {
+        const selected = cleanText.slice(offsets.start, offsets.end).trim();
+        if (selected.length > 0) {
+          const extracted = extractSentenceAroundSelection(cleanText, offsets.start, offsets.end);
+          void Promise.resolve(
+            onCreateFlashcardFromText(
+              activeChapter.id,
+              extracted.front,
+              extracted.back,
+              extracted.sourceExcerpt
+            )
+          ).then((created) => {
+            if (created) setLastCreatedCard(created);
+            showWikiToast('已生成挖空闪卡', created ?? null);
+          });
+          return;
+        }
+      }
+
+      const fallbackMulti = runMultiCloze();
+      if (!fallbackMulti) {
+        showWikiToast('请先选中要挖空的词，或先给本段划重点');
+      }
+      return;
+    }
+
     if (action.type === 'addChild') { editor.addChild?.(); return; }
     if (action.type === 'indent') { editor.indent?.(); return; }
     if (action.type === 'outdent') { editor.outdent?.(); return; }
@@ -877,6 +978,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       }
     }
   };
+  handleFormatActionRef.current = handleFormatAction;
 
   const toggleReveal = (id: string) => {
     setRevealedIds((prev) => {
@@ -1134,6 +1236,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       text: raw,
       startOffset,
       endOffset: startOffset + raw.length,
+      fullText,
     });
   };
 
@@ -2040,11 +2143,22 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           <button
             type="button"
             onClick={() => {
-              onCreateFlashcardFromText(
-                activeChapter.id,
-                `请解释：${pendingSelection.text}`,
-                pendingSelection.text
+              const extracted = extractSentenceAroundSelection(
+                pendingSelection.fullText,
+                pendingSelection.startOffset,
+                pendingSelection.endOffset
               );
+              void Promise.resolve(
+                onCreateFlashcardFromText(
+                  activeChapter.id,
+                  extracted.front,
+                  extracted.back,
+                  extracted.sourceExcerpt
+                )
+              ).then((created) => {
+                if (created) setLastCreatedCard(created);
+                showWikiToast('已生成挖空闪卡', created ?? null);
+              });
               window.getSelection()?.removeAllRanges();
               setPendingSelection(null);
             }}
@@ -2911,7 +3025,10 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
       {wikiToast && (
         <div
-          className="fixed left-1/2 -translate-x-1/2 bottom-20 z-50 px-4 py-2 rounded-full animate-pop-in pointer-events-none"
+          onClick={(e) => e.stopPropagation()}
+          className={`fixed left-1/2 -translate-x-1/2 bottom-20 z-50 px-4 py-2 rounded-full animate-pop-in flex items-center gap-2.5 max-w-[calc(100vw-32px)] ${
+            toastActionCard ? 'pointer-events-auto' : 'pointer-events-none'
+          }`}
           style={{
             background: 'var(--bg-surface)',
             border: '1px solid var(--hairline)',
@@ -2920,9 +3037,52 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             fontFamily: 'var(--font-sans)',
           }}
         >
-          {wikiToast}
+          <span className="truncate">{wikiToast}</span>
+          {toastActionCard && (
+            <button
+              type="button"
+              onClick={() => {
+                const target = lastCreatedCard && lastCreatedCard.id === toastActionCard.id ? lastCreatedCard : toastActionCard;
+                setEditingCard(target);
+                setWikiToast('');
+                setToastActionCard(null);
+              }}
+              className="px-2.5 h-7 rounded-full border-0 cursor-pointer font-medium shrink-0"
+              style={{
+                background: 'var(--accent-soft)',
+                color: 'var(--accent)',
+                fontSize: '13px',
+              }}
+            >
+              修正卡片
+            </button>
+          )}
         </div>
       )}
+
+      <FlashcardEditorSheet
+        open={Boolean(editingCard)}
+        card={editingCard}
+        onClose={() => setEditingCard(null)}
+        onSave={async (cardId, patch) => {
+          await onUpdateFlashcard?.(cardId, patch);
+          setLastCreatedCard((prev) =>
+            prev && prev.id === cardId ? { ...prev, ...patch } : prev
+          );
+          setEditingCard(null);
+          showWikiToast('闪卡已更新');
+        }}
+        onDelete={
+          onDeleteFlashcard
+            ? async (cardId) => {
+                await onDeleteFlashcard(cardId);
+                setLastCreatedCard((prev) => (prev && prev.id === cardId ? null : prev));
+                setEditingCard(null);
+                showWikiToast('已删除闪卡');
+              }
+            : undefined
+        }
+      />
 
       <PdfPageSheet
         open={pdfOpen}

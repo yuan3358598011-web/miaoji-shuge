@@ -1,15 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, BookOpen, CheckCircle } from '@phosphor-icons/react';
+import { ArrowLeft, BookOpen, CheckCircle, PencilSimple } from '@phosphor-icons/react';
 import type { Book, Flashcard, FsrsRating } from '../../core/domain/types';
 import { getAllRatingPreviews } from '../../core/memory/fsrs';
 import { AntiIdleStudyTimer } from '../../core/analytics/studyTelemetry';
 import { renderRichInlineTokens } from '../reader/RichTextInline';
 import { stripSentenceIdsFromNote } from '../../core/ai/aiPipeline';
+import { FlashcardEditorSheet } from './FlashcardEditorSheet';
 
 export interface FlashcardSessionProps {
   cards: Flashcard[];
   books: Book[];
   onRateCard: (card: Flashcard, rating: FsrsRating) => void;
+  onUpdateFlashcard?: (
+    cardId: string,
+    patch: { front: string; back: string; sourceExcerpt?: string }
+  ) => Promise<void> | void;
+  onDeleteFlashcard?: (cardId: string) => Promise<void> | void;
   onFinishSession: (summary: {
     activeSeconds: number;
     cardsReviewed: number;
@@ -50,10 +56,13 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
   cards,
   books,
   onRateCard,
+  onUpdateFlashcard,
+  onDeleteFlashcard,
   onFinishSession,
   onJumpToSource,
   onClose,
 }) => {
+  const [sessionCards, setSessionCards] = useState<Flashcard[]>(cards);
   const [index, setIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const [dragX, setDragX] = useState(0);
@@ -63,13 +72,18 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
   const [reviewedCount, setReviewedCount] = useState(0);
   const [passedCount, setPassedCount] = useState(0);
   const [activeSeconds, setActiveSeconds] = useState(0);
+  const [editingCard, setEditingCard] = useState<Flashcard | null>(null);
+
+  useEffect(() => {
+    setSessionCards(cards);
+  }, [cards]);
 
   const timerRef = useRef<AntiIdleStudyTimer | null>(null);
   const pointerStartRef = useRef<number | null>(null);
   const finishedRef = useRef(false);
 
   const bookMap = useMemo(() => new Map(books.map((b) => [b.id, b.title])), [books]);
-  const currentCard = cards[index];
+  const currentCard = sessionCards[index];
   const isDone = !currentCard;
 
   useEffect(() => {
@@ -102,7 +116,7 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
       if (!finishedRef.current) {
         finishedRef.current = true;
         const secs = timerRef.current?.tick() ?? activeSeconds;
-        const bookIds = Array.from(new Set(cards.map((c) => c.bookId)));
+        const bookIds = Array.from(new Set(sessionCards.map((c) => c.bookId)));
         onFinishSession({
           activeSeconds: secs,
           cardsReviewed: reviewedCount,
@@ -112,7 +126,7 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
       }
       onClose();
     }, 340);
-  }, [activeSeconds, cards, isClosing, onClose, onFinishSession, passedCount, reviewedCount]);
+  }, [activeSeconds, sessionCards, isClosing, onClose, onFinishSession, passedCount, reviewedCount]);
 
   const handleRate = useCallback(
     (rating: FsrsRating) => {
@@ -138,6 +152,7 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (editingCard) return;
       if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       if (
@@ -199,7 +214,7 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [exitDir, flipped, flushAndClose, handleRate, isDone]);
+  }, [editingCard, exitDir, flipped, flushAndClose, handleRate, isDone]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     pointerStartRef.current = e.clientX;
@@ -279,11 +294,26 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
         </button>
 
         <div className="tabular-nums" style={{ fontSize: '14px', color: 'var(--ink-secondary)' }}>
-          {isDone ? cards.length : index + 1} / {cards.length}
+          {isDone ? sessionCards.length : index + 1} / {sessionCards.length}
         </div>
 
-        <div className="tabular-nums" style={{ fontSize: '14px', color: 'var(--ink-secondary)' }}>
-          {Math.floor(activeSeconds / 60)}:{String(activeSeconds % 60).padStart(2, '0')}
+        <div className="flex items-center gap-2">
+          {!isDone && currentCard && (
+            <button
+              type="button"
+              onClick={() => setEditingCard(currentCard)}
+              aria-label="修正卡片"
+              title="修正卡片"
+              className="inline-flex items-center gap-1 px-2.5 h-8 rounded-full border-0 cursor-pointer"
+              style={{ background: 'var(--bg-subtle)', color: 'var(--ink-primary)', fontSize: '13px' }}
+            >
+              <PencilSimple size={18} />
+              <span className="hidden sm:inline">修正卡片</span>
+            </button>
+          )}
+          <div className="tabular-nums" style={{ fontSize: '14px', color: 'var(--ink-secondary)' }}>
+            {Math.floor(activeSeconds / 60)}:{String(activeSeconds % 60).padStart(2, '0')}
+          </div>
         </div>
       </header>
 
@@ -483,6 +513,29 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
           )}
         </footer>
       )}
+
+      <FlashcardEditorSheet
+        open={Boolean(editingCard)}
+        card={editingCard}
+        onClose={() => setEditingCard(null)}
+        onSave={async (cardId, patch) => {
+          await onUpdateFlashcard?.(cardId, patch);
+          setSessionCards((prev) =>
+            prev.map((c) => (c.id === cardId ? { ...c, ...patch } : c))
+          );
+          setEditingCard(null);
+        }}
+        onDelete={
+          onDeleteFlashcard
+            ? async (cardId) => {
+                await onDeleteFlashcard(cardId);
+                setSessionCards((prev) => prev.filter((c) => c.id !== cardId));
+                setFlipped(false);
+                setEditingCard(null);
+              }
+            : undefined
+        }
+      />
     </div>
   );
 };

@@ -29,6 +29,7 @@ import { ensureStarterData } from './core/seed';
 import { detectSourceFormat, parseUploadedFile } from './core/parsers/documentParser';
 import { runOfflineRuleHighlight } from './core/highlighters/ruleHighlighter';
 import { applyFsrsRating, filterDueQueue } from './core/memory/fsrs';
+import { buildFlashcardsForUncoveredHighlights } from './core/memory/clozeBuilder';
 import { runAiBatchForChapters, type ChapterRunProgress } from './core/ai/aiPipeline';
 import { fetchMubuByShareOrToken } from './core/connectors/mubuConnector';
 import { exportBookToObsidianMarkdown } from './core/connectors/obsidianConnector';
@@ -687,9 +688,14 @@ export const App: React.FC = () => {
   );
 
   const handleCreateFlashcardFromText = useCallback(
-    async (chapterId: string, front: string, back: string) => {
-      const ch = chapters.find((c) => c.id === chapterId);
-      if (!ch) return;
+    async (
+      chapterId: string,
+      front: string,
+      back: string,
+      sourceExcerpt?: string
+    ): Promise<Flashcard | null> => {
+      const ch = chapters.find((c) => c.id === chapterId) ?? (await db.chapters.get(chapterId));
+      if (!ch) return null;
       const now = Date.now();
       const card: Flashcard = {
         id: `fc-${now}-${Math.random().toString(36).slice(2, 6)}`,
@@ -698,6 +704,7 @@ export const App: React.FC = () => {
         kind: 'cloze',
         front,
         back,
+        ...(sourceExcerpt !== undefined ? { sourceExcerpt } : {}),
         stability: 1.5,
         difficulty: 5,
         elapsedDays: 0,
@@ -710,9 +717,35 @@ export const App: React.FC = () => {
       };
       await db.flashcards.put(card);
       await reloadAll();
+      return card;
     },
     [chapters, reloadAll]
   );
+
+  const handleUpdateFlashcard = useCallback(
+    async (
+      cardId: string,
+      patch: { front: string; back: string; sourceExcerpt?: string }
+    ) => {
+      const existing = await db.flashcards.get(cardId);
+      if (existing) {
+        await db.flashcards.put({ ...existing, ...patch });
+      }
+      setFlashcards((prev) =>
+        prev.map((c) => (c.id === cardId ? { ...c, ...patch } : c))
+      );
+      setFlashcardQueue((prev) =>
+        prev ? prev.map((c) => (c.id === cardId ? { ...c, ...patch } : c)) : prev
+      );
+    },
+    []
+  );
+
+  const handleDeleteFlashcard = useCallback(async (cardId: string) => {
+    await db.flashcards.delete(cardId);
+    setFlashcards((prev) => prev.filter((c) => c.id !== cardId));
+    setFlashcardQueue((prev) => (prev ? prev.filter((c) => c.id !== cardId) : prev));
+  }, []);
 
   const handleRunRuleHighlight = useCallback(
     async (chapter: Chapter, density: HighlightDensity): Promise<{ addedCount: number }> => {
@@ -737,9 +770,20 @@ export const App: React.FC = () => {
       if (newHighlights.length > 0) {
         await db.highlights.bulkPut(newHighlights);
       }
-      if (res.flashcards.length > 0) {
-        await db.flashcards.bulkPut(res.flashcards);
+
+      const allHighlights = [...keptHighlights, ...newHighlights];
+      const existingCards = await db.flashcards.where('chapterId').equals(chapter.id).toArray();
+      const backfilledCards = buildFlashcardsForUncoveredHighlights(
+        chapter.bookId,
+        chapter,
+        allHighlights,
+        [...existingCards, ...res.flashcards]
+      );
+      const cardsToPut = [...res.flashcards, ...backfilledCards];
+      if (cardsToPut.length > 0) {
+        await db.flashcards.bulkPut(cardsToPut);
       }
+
       if (res.structuredNoteMd.trim()) {
         await db.chapters.put({ ...chapter, structuredNoteMd: res.structuredNoteMd });
       }
@@ -961,9 +1005,9 @@ export const App: React.FC = () => {
           }
           onRemoveHighlight={(id) => void handleRemoveHighlight(id)}
           onClearHighlightsBySource={handleClearHighlightsBySource}
-          onCreateFlashcardFromText={(chId, front, back) =>
-            void handleCreateFlashcardFromText(chId, front, back)
-          }
+          onCreateFlashcardFromText={handleCreateFlashcardFromText}
+          onUpdateFlashcard={handleUpdateFlashcard}
+          onDeleteFlashcard={handleDeleteFlashcard}
           onRunRuleHighlight={handleRunRuleHighlight}
           onRunAiOrganize={handleRunAiOrganize}
           onOpenAiSetup={() =>
@@ -1139,6 +1183,8 @@ export const App: React.FC = () => {
           cards={flashcardQueue}
           books={books}
           onRateCard={(card, rating) => void handleRateCard(card, rating)}
+          onUpdateFlashcard={handleUpdateFlashcard}
+          onDeleteFlashcard={handleDeleteFlashcard}
           onFinishSession={(summary) => void handleFinishFlashcardSession(summary)}
           onJumpToSource={(bookId, chapterId) => {
             setFlashcardQueue(null);

@@ -20,6 +20,8 @@ import {
   ArrowClockwise,
   LinkSimple,
   CaretDown,
+  Cards,
+  StackSimple,
 } from '@phosphor-icons/react';
 
 export type HighlightSwatch = 'amber' | 'teal' | 'crimson' | 'slate';
@@ -79,6 +81,8 @@ export type InlineFormatAction =
   | { type: 'highlight'; color?: HighlightSwatch }
   | { type: 'code' }
   | { type: 'wikilink'; target?: string; url?: string; remove?: boolean }
+  | { type: 'makeCard' }
+  | { type: 'makeMultiClozeCard' }
   | { type: 'clearFormat' }
   | { type: 'size'; size: TextSizeTier }
   | { type: 'color'; color: 'default' | 'teal' | 'crimson' | 'amber' }
@@ -329,6 +333,24 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
               })}
             </div>
 
+            <span className="w-px h-3.5 mx-0.5 sm:mx-1 shrink-0" style={{ background: 'var(--hairline)' }} />
+
+            <button
+              type="button"
+              onClick={() => fire({ type: 'makeCard' })}
+              aria-label="制卡"
+              title="选词生成挖空闪卡 (Ctrl+Shift+K)"
+              className="inline-flex items-center gap-1 px-2.5 h-7 rounded-full border-0 cursor-pointer shrink-0 font-medium whitespace-nowrap"
+              style={{
+                background: activeFormats.hasSelection ? 'var(--accent-soft)' : 'var(--bg-subtle)',
+                color: activeFormats.hasSelection ? 'var(--accent)' : 'var(--ink-primary)',
+                fontSize: '13px',
+              }}
+            >
+              <Cards size={15} />
+              <span>制卡</span>
+            </button>
+
             <button type="button" onClick={() => fire({ type: 'clearFormat' })} aria-label="清除格式" title="清除选中文本或当前节点格式" className={iconBtnClass} style={{ color: 'var(--ink-secondary)' }}>
               <Eraser size={16} />
             </button>
@@ -385,6 +407,16 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
               style={activeStyle(activeFormats.wikilink, 'var(--fmt-link)')}
             >
               <LinkSimple size={16} />
+            </button>
+            <button
+              type="button"
+              onClick={() => fire({ type: 'makeMultiClozeCard' })}
+              aria-label="本段多空合并制卡"
+              title="将本段所有高亮合并为 1 张多空闪卡"
+              className={iconBtnClass}
+              style={{ color: 'var(--accent)' }}
+            >
+              <StackSimple size={15} />
             </button>
 
             <span className="w-px h-3.5 mx-1 shrink-0" style={{ background: 'var(--hairline)' }} />
