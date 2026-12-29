@@ -41,6 +41,7 @@ import {
 } from './core/sync/syncTransport';
 import { buildOfflineDiagnostics } from './core/analytics/studyTelemetry';
 import { createOutlineNodeId, serializeOutlineToMarkdown } from './core/connectors/outlineTree';
+import { extractInlineHashtagsFromChapter, mergeBookTags } from './core/connectors/tags';
 import { LiquidGlassNav, type MainTab } from './components/ui/LiquidGlassNav';
 import { FloatingProgressRing, type GlobalProgressTask } from './components/ui/FloatingProgressRing';
 import { BookshelfPage } from './components/bookshelf/BookshelfPage';
@@ -213,7 +214,7 @@ export const App: React.FC = () => {
   const handleImportFiles = useCallback(
     async (
       files: File[],
-      options: { targetBookId?: string; autoHighlight: boolean; density: HighlightDensity }
+      options: { targetBookId?: string; autoHighlight: boolean; density: HighlightDensity; extraTags?: string[] }
     ) => {
       const now = Date.now();
       for (let i = 0; i < files.length; i += 1) {
@@ -230,10 +231,16 @@ export const App: React.FC = () => {
         let targetBookId = options.targetBookId;
         if (!targetBookId) {
           targetBookId = `book-${now}-${i}-${Math.random().toString(36).slice(2, 7)}`;
+          const baseTags =
+            parsed.origin === 'mubu'
+              ? ['幕布']
+              : parsed.origin === 'obsidian'
+                ? mergeBookTags(['Obsidian'], parsed.tags)
+                : [];
           const newBook: Book = {
             id: targetBookId,
             title: parsed.title,
-            tags: parsed.origin === 'mubu' ? ['幕布'] : parsed.origin === 'obsidian' ? ['Obsidian'] : [],
+            tags: mergeBookTags(baseTags, options.extraTags ?? []),
             origin: parsed.origin,
             primaryFormat: detectSourceFormat(file.name) ?? 'txt',
             coverVariant: COVER_VARIANTS[(books.length + i) % COVER_VARIANTS.length],
@@ -251,6 +258,7 @@ export const App: React.FC = () => {
           if (existing) {
             await db.books.put({
               ...existing,
+              tags: mergeBookTags(existing.tags, options.extraTags ?? []),
               sourceBlobIds: [...existing.sourceBlobIds, sourceBlobId],
               updatedAt: now,
             });
@@ -313,7 +321,7 @@ export const App: React.FC = () => {
   );
 
   const handleImportMubuShare = useCallback(
-    async (shareUrl: string, options: { targetBookId?: string }) => {
+    async (shareUrl: string, options: { targetBookId?: string; extraTags?: string[] }) => {
       const parsed = await fetchMubuByShareOrToken({
         shareUrl,
         token: settings.mubuToken,
@@ -326,7 +334,7 @@ export const App: React.FC = () => {
         await db.books.put({
           id: targetBookId,
           title: parsed.title,
-          tags: ['幕布'],
+          tags: mergeBookTags(['幕布'], options.extraTags ?? []),
           origin: 'mubu',
           primaryFormat: 'html',
           coverVariant: 'linen',
@@ -338,6 +346,15 @@ export const App: React.FC = () => {
           createdAt: now,
           updatedAt: now,
         });
+      } else if (options.extraTags?.length) {
+        const existing = await db.books.get(targetBookId);
+        if (existing) {
+          await db.books.put({
+            ...existing,
+            tags: mergeBookTags(existing.tags, options.extraTags),
+            updatedAt: now,
+          });
+        }
       }
       const existingChCount = await db.chapters.where('bookId').equals(targetBookId).count();
       for (let idx = 0; idx < parsed.chapters.length; idx += 1) {
@@ -497,11 +514,40 @@ export const App: React.FC = () => {
     [reloadAll]
   );
 
+  const handleUpdateBookTags = useCallback(async (bookId: string, nextTags: string[]) => {
+    const normalized = mergeBookTags([], nextTags);
+    const now = Date.now();
+    setBooks((prev) =>
+      prev.map((b) => (b.id === bookId ? { ...b, tags: normalized, updatedAt: now } : b))
+    );
+    await db.books.update(bookId, { tags: normalized, updatedAt: now });
+  }, []);
+
   const handleUpdateChapter = useCallback(
     async (chapter: Chapter) => {
       // Zero-lag save: update only this chapter in memory and IndexedDB (never reloadAll!)
       setChapters((prev) => prev.map((c) => (c.id === chapter.id ? chapter : c)));
       await db.chapters.put(chapter);
+
+      const inlineTags = extractInlineHashtagsFromChapter(chapter);
+      if (inlineTags.length > 0) {
+        const targetBook = await db.books.get(chapter.bookId);
+        if (targetBook) {
+          const merged = mergeBookTags(targetBook.tags, inlineTags);
+          const changed =
+            merged.length !== targetBook.tags.length ||
+            merged.some((t, idx) => t !== targetBook.tags[idx]);
+          if (changed) {
+            const now = Date.now();
+            setBooks((prev) =>
+              prev.map((b) =>
+                b.id === chapter.bookId ? { ...b, tags: merged, updatedAt: now } : b
+              )
+            );
+            await db.books.update(chapter.bookId, { tags: merged, updatedAt: now });
+          }
+        }
+      }
     },
     []
   );
@@ -960,6 +1006,7 @@ export const App: React.FC = () => {
               onDeleteBook={(id) => void handleDeleteBook(id)}
               onUpdateCoverVariant={(id, v) => void handleUpdateCoverVariant(id, v)}
               onUploadCustomCover={(id, file) => void handleUploadCustomCover(id, file)}
+              onUpdateBookTags={(id, tags) => void handleUpdateBookTags(id, tags)}
               onExportObsidian={(book) => void handleExportObsidian(book)}
             />
           )}

@@ -11,8 +11,11 @@ import {
   DownloadSimple,
   CaretUpDown,
   NotePencil,
+  X,
+  Plus,
 } from '@phosphor-icons/react';
 import type { Book } from '../../core/domain/types';
+import { mergeBookTags, parseTagInput } from '../../core/connectors/tags';
 import { BookCover } from './BookCover';
 import { BottomSheet } from '../ui/BottomSheet';
 import { WheelPickerSheet, type ShelfFilter } from './WheelPickerSheet';
@@ -26,6 +29,7 @@ interface BookshelfPageProps {
   onDeleteBook: (bookId: string) => void;
   onUpdateCoverVariant: (bookId: string, variant: Book['coverVariant']) => void;
   onUploadCustomCover: (bookId: string, file: File) => void;
+  onUpdateBookTags: (bookId: string, tags: string[]) => void;
   onExportObsidian: (book: Book) => void;
 }
 
@@ -54,6 +58,7 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
   onDeleteBook,
   onUpdateCoverVariant,
   onUploadCustomCover,
+  onUpdateBookTags,
   onExportObsidian,
 }) => {
   const [query, setQuery] = useState('');
@@ -61,8 +66,14 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
   const [tagFilter, setTagFilter] = useState<string>('all');
   const [wheelOpen, setWheelOpen] = useState(false);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
-  const [activeMenuBook, setActiveMenuBook] = useState<Book | null>(null);
+  const [activeMenuBookId, setActiveMenuBookId] = useState<string | null>(null);
+  const [tagDraft, setTagDraft] = useState('');
   const [confirmDeleteBook, setConfirmDeleteBook] = useState<Book | null>(null);
+
+  const activeMenuBook = useMemo(
+    () => (activeMenuBookId ? books.find((b) => b.id === activeMenuBookId) ?? null : null),
+    [books, activeMenuBookId]
+  );
 
   const tagOptions = useMemo(() => {
     const set = new Set<string>();
@@ -72,6 +83,36 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
     }));
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'zh-CN'));
   }, [books]);
+
+  React.useEffect(() => {
+    if (tagFilter !== 'all' && !tagOptions.includes(tagFilter)) {
+      setTagFilter('all');
+    }
+  }, [tagFilter, tagOptions]);
+
+  const suggestedTags = useMemo(() => {
+    if (!activeMenuBook) return [];
+    const currentSet = new Set(activeMenuBook.tags);
+    const others = new Set<string>();
+    for (const b of books) {
+      if (b.id === activeMenuBook.id) continue;
+      for (const t of b.tags) {
+        const trimmed = t.trim();
+        if (trimmed && trimmed !== '标签' && !currentSet.has(trimmed)) {
+          others.add(trimmed);
+        }
+      }
+    }
+    return Array.from(others).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  }, [books, activeMenuBook]);
+
+  const handleAddDraftTags = () => {
+    if (!activeMenuBook) return;
+    const incoming = parseTagInput(tagDraft);
+    if (incoming.length === 0) return;
+    onUpdateBookTags(activeMenuBook.id, mergeBookTags(activeMenuBook.tags, incoming));
+    setTagDraft('');
+  };
 
   const filteredBooks = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -253,7 +294,10 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
                 <button
                   type="button"
                   aria-label={`${book.title} 更多操作`}
-                  onClick={() => setActiveMenuBook(book)}
+                  onClick={() => {
+                    setTagDraft('');
+                    setActiveMenuBookId(book.id);
+                  }}
                   className="w-7 h-7 rounded-full flex items-center justify-center bg-transparent border-0 cursor-pointer shrink-0 -mr-1"
                   style={{ color: 'var(--ink-tertiary)' }}
                 >
@@ -299,7 +343,10 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
               <button
                 type="button"
                 aria-label={`${book.title} 更多操作`}
-                onClick={() => setActiveMenuBook(book)}
+                onClick={() => {
+                  setTagDraft('');
+                  setActiveMenuBookId(book.id);
+                }}
                 className="w-9 h-9 rounded-full flex items-center justify-center bg-transparent border-0 cursor-pointer shrink-0"
                 style={{ color: 'var(--ink-secondary)' }}
               >
@@ -313,7 +360,10 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
       {/* Book actions Bottom Sheet */}
       <BottomSheet
         open={Boolean(activeMenuBook)}
-        onClose={() => setActiveMenuBook(null)}
+        onClose={() => {
+          setActiveMenuBookId(null);
+          setTagDraft('');
+        }}
         title={activeMenuBook?.title ?? '书目操作'}
       >
         {activeMenuBook && (
@@ -329,10 +379,7 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
                     <button
                       key={v.id}
                       type="button"
-                      onClick={() => {
-                        onUpdateCoverVariant(activeMenuBook.id, v.id);
-                        setActiveMenuBook({ ...activeMenuBook, coverVariant: v.id });
-                      }}
+                      onClick={() => onUpdateCoverVariant(activeMenuBook.id, v.id)}
                       className="flex flex-col items-center gap-1.5 bg-transparent border-0 p-0 cursor-pointer"
                     >
                       <span
@@ -351,12 +398,109 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
               </div>
             </div>
 
+            <div>
+              <div className="mb-2.5" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
+                书目标签
+              </div>
+
+              {activeMenuBook.tags.length > 0 && (
+                <div className="flex flex-wrap gap-2 mb-2.5">
+                  {activeMenuBook.tags.map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() =>
+                        onUpdateBookTags(
+                          activeMenuBook.id,
+                          activeMenuBook.tags.filter((t) => t !== tag)
+                        )
+                      }
+                      aria-label={`移除标签 ${tag}`}
+                      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full border-0 cursor-pointer"
+                      style={{
+                        fontSize: '13px',
+                        background: 'var(--accent-soft)',
+                        color: 'var(--accent)',
+                      }}
+                    >
+                      <span>#{tag}</span>
+                      <X size={12} weight="bold" aria-hidden="true" />
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={tagDraft}
+                  onChange={(e) => setTagDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddDraftTags();
+                    }
+                  }}
+                  placeholder="输入新标签，回车添加"
+                  aria-label="输入新标签"
+                  className="flex-1 h-10 px-3.5 rounded-xl outline-none min-w-0"
+                  style={{
+                    fontSize: '14px',
+                    background: 'var(--bg-subtle)',
+                    border: '0.5px solid var(--hairline)',
+                    color: 'var(--ink-primary)',
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={parseTagInput(tagDraft).length === 0}
+                  onClick={handleAddDraftTags}
+                  className="h-10 px-4 rounded-xl border-0 cursor-pointer font-medium shrink-0 disabled:opacity-40"
+                  style={{
+                    fontSize: '14px',
+                    background: 'var(--accent)',
+                    color: 'var(--accent-ink)',
+                  }}
+                >
+                  添加
+                </button>
+              </div>
+
+              {suggestedTags.length > 0 && (
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                  <span className="mr-0.5" style={{ fontSize: '13px', color: 'var(--ink-tertiary)' }}>
+                    书架已有：
+                  </span>
+                  {suggestedTags.map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() =>
+                        onUpdateBookTags(activeMenuBook.id, mergeBookTags(activeMenuBook.tags, [tag]))
+                      }
+                      aria-label={`添加标签 ${tag}`}
+                      className="inline-flex items-center gap-1 h-8 px-2.5 rounded-full border-0 cursor-pointer"
+                      style={{
+                        fontSize: '13px',
+                        background: 'var(--bg-subtle)',
+                        color: 'var(--ink-secondary)',
+                      }}
+                    >
+                      <Plus size={12} weight="bold" aria-hidden="true" />
+                      <span>{tag}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div className="rounded-2xl overflow-hidden" style={{ background: 'var(--bg-subtle)' }}>
               <button
                 type="button"
                 onClick={() => {
                   const id = activeMenuBook.id;
-                  setActiveMenuBook(null);
+                  setActiveMenuBookId(null);
+                  setTagDraft('');
                   onOpenImport(id);
                 }}
                 className="w-full flex items-center gap-3 px-4 py-3.5 bg-transparent border-0 text-left cursor-pointer"
@@ -380,7 +524,8 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
                     const f = e.target.files?.[0];
                     if (f) {
                       onUploadCustomCover(activeMenuBook.id, f);
-                      setActiveMenuBook(null);
+                      setActiveMenuBookId(null);
+                      setTagDraft('');
                     }
                   }}
                 />
@@ -390,7 +535,8 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
                 type="button"
                 onClick={() => {
                   onExportObsidian(activeMenuBook);
-                  setActiveMenuBook(null);
+                  setActiveMenuBookId(null);
+                  setTagDraft('');
                 }}
                 className="w-full flex items-center gap-3 px-4 py-3.5 bg-transparent border-0 text-left cursor-pointer"
                 style={{ borderTop: '0.5px solid var(--hairline)', fontSize: '15px', color: 'var(--ink-primary)' }}
@@ -403,7 +549,8 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
                 type="button"
                 onClick={() => {
                   const target = activeMenuBook;
-                  setActiveMenuBook(null);
+                  setActiveMenuBookId(null);
+                  setTagDraft('');
                   setConfirmDeleteBook(target);
                 }}
                 className="w-full flex items-center gap-3 px-4 py-3.5 bg-transparent border-0 text-left cursor-pointer"

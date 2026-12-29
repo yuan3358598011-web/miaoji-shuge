@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { UploadSimple, FileText, LinkSimple, WarningCircle } from '@phosphor-icons/react';
 import type { Book, HighlightDensity } from '../../core/domain/types';
+import { parseTagInput } from '../../core/connectors/tags';
 import { BottomSheet } from '../ui/BottomSheet';
 import { SegmentedControl } from '../ui/SegmentedControl';
 
@@ -11,8 +12,14 @@ interface ImportSheetProps {
   targetBookId?: string;
   initialTab?: 'create' | 'files' | 'mubu' | 'obsidian';
   defaultDensity: HighlightDensity;
-  onImportFiles: (files: File[], options: { targetBookId?: string; autoHighlight: boolean; density: HighlightDensity }) => Promise<void>;
-  onImportMubuShare: (shareUrl: string, options: { targetBookId?: string }) => Promise<void>;
+  onImportFiles: (
+    files: File[],
+    options: { targetBookId?: string; autoHighlight: boolean; density: HighlightDensity; extraTags?: string[] }
+  ) => Promise<void>;
+  onImportMubuShare: (
+    shareUrl: string,
+    options: { targetBookId?: string; extraTags?: string[] }
+  ) => Promise<void>;
   onCreateNote?: (options: { title: string; tags: string[]; coverVariant: Book['coverVariant'] }) => Promise<void>;
 }
 
@@ -39,6 +46,7 @@ export const ImportSheet: React.FC<ImportSheetProps> = ({
     targetBookId ? 'files' : initialTab
   );
   const [selectedBookId, setSelectedBookId] = useState<string>(targetBookId ?? '');
+  const [importTags, setImportTags] = useState('');
   const [autoHighlight, setAutoHighlight] = useState(true);
   const [density, setDensity] = useState<HighlightDensity>(defaultDensity);
   const [shareUrl, setShareUrl] = useState('');
@@ -52,6 +60,8 @@ export const ImportSheet: React.FC<ImportSheetProps> = ({
   React.useEffect(() => {
     if (open) {
       setTab(targetBookId ? 'files' : initialTab);
+      setSelectedBookId(targetBookId ?? '');
+      setImportTags('');
       setError('');
     }
   }, [open, targetBookId, initialTab]);
@@ -66,10 +76,7 @@ export const ImportSheet: React.FC<ImportSheetProps> = ({
     setError('');
     setBusy(true);
     try {
-      const tags = noteTags
-        .split(/[,，、\s]+/)
-        .map((t) => t.trim())
-        .filter(Boolean);
+      const tags = parseTagInput(noteTags);
       await onCreateNote({ title: trimmed, tags, coverVariant: noteCover });
       setNoteTitle('');
       setNoteTags('');
@@ -86,11 +93,15 @@ export const ImportSheet: React.FC<ImportSheetProps> = ({
     setError('');
     setBusy(true);
     try {
+      const resolvedTargetId = selectedBookId || targetBookId || undefined;
+      const extraTags = !resolvedTargetId ? parseTagInput(importTags) : undefined;
       await onImportFiles(Array.from(fileList), {
-        targetBookId: selectedBookId || targetBookId || undefined,
+        targetBookId: resolvedTargetId,
         autoHighlight,
         density,
+        extraTags,
       });
+      setImportTags('');
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : '导入失败，请确认文件格式有效');
@@ -103,10 +114,14 @@ export const ImportSheet: React.FC<ImportSheetProps> = ({
     setError('');
     setBusy(true);
     try {
+      const resolvedTargetId = selectedBookId || targetBookId || undefined;
+      const extraTags = !resolvedTargetId ? parseTagInput(importTags) : undefined;
       await onImportMubuShare(shareUrl, {
-        targetBookId: selectedBookId || targetBookId || undefined,
+        targetBookId: resolvedTargetId,
+        extraTags,
       });
       setShareUrl('');
+      setImportTags('');
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : '幕布拉取失败');
@@ -247,6 +262,32 @@ export const ImportSheet: React.FC<ImportSheetProps> = ({
                 </option>
               ))}
             </select>
+          </div>
+        )}
+
+        {tab !== 'create' && !targetBookId && !selectedBookId && (
+          <div>
+            <label
+              htmlFor="import-book-tags"
+              className="block mb-1.5"
+              style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}
+            >
+              书目标签（选填）
+            </label>
+            <input
+              id="import-book-tags"
+              type="text"
+              value={importTags}
+              onChange={(e) => setImportTags(e.target.value)}
+              placeholder="如：考研、专业课（空格或逗号分隔）"
+              className="w-full h-10 px-3.5 rounded-xl outline-none"
+              style={{
+                fontSize: '14px',
+                border: '0.5px solid var(--hairline)',
+                background: 'var(--bg-surface)',
+                color: 'var(--ink-primary)',
+              }}
+            />
           </div>
         )}
 
