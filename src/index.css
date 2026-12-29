@@ -51,6 +51,7 @@
   --hl-swatch-slate-line: rgba(100, 108, 114, 0.62);
   --fmt-link: #6c4fa0;
   --fmt-link-bg: rgba(108, 79, 160, 0.09);
+  --selection-bg: rgba(37, 99, 235, 0.22);
   --select-flash-bg: rgba(29, 29, 31, 0.11);
   --card-shadow: none;
   --book-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.08);
@@ -77,6 +78,7 @@
   --accent-ink: #ffffff;
   --highlight-bg: rgba(26, 115, 232, 0.16);
   --highlight-line: rgba(26, 115, 232, 0.55);
+  --selection-bg: rgba(37, 99, 235, 0.22);
   --cloze-bg: #dce8fa;
   --cloze-border: rgba(26, 115, 232, 0.42);
 }
@@ -108,6 +110,7 @@
   --cloze-border: rgba(48, 209, 88, 0.45);
   --fmt-link: #b89ef0;
   --fmt-link-bg: rgba(184, 158, 240, 0.14);
+  --selection-bg: rgba(96, 165, 250, 0.34);
   --hl-swatch-amber-bg: rgba(255, 195, 65, 0.24);
   --hl-swatch-amber-line: rgba(255, 195, 65, 0.68);
   --hl-swatch-teal-bg: rgba(48, 209, 88, 0.18);
@@ -138,6 +141,7 @@
   --accent-ink: #ffffff;
   --highlight-bg: rgba(208, 128, 42, 0.2);
   --highlight-line: rgba(176, 102, 24, 0.62);
+  --selection-bg: rgba(37, 99, 235, 0.22);
   --cloze-bg: #f1dedc;
   --cloze-border: rgba(158, 59, 51, 0.42);
 }
@@ -190,7 +194,7 @@ button:not(:disabled):not(.no-press-scale):active {
 }
 
 ::selection {
-  background: var(--highlight-bg);
+  background: var(--selection-bg);
   color: var(--ink-primary);
 }
 
@@ -764,6 +768,19 @@ button:not(:disabled):not(.no-press-scale):active {
 }
 .fmt-wikilink:hover {
   background: var(--fmt-link-bg);
+}
+
+.fmt-extlink {
+  color: var(--accent);
+  background: transparent;
+  border-bottom: 1px dashed var(--accent);
+  border-radius: 2px;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 180ms ease, opacity 180ms ease;
+}
+.fmt-extlink:hover {
+  background: var(--accent-soft);
 }
 
 /* Mubu-style collapsible left knowledge sidebar:

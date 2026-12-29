@@ -54,11 +54,21 @@ export const DEFAULT_ACTIVE_FORMATS: ActiveFormatState = {
 };
 
 let lastToolbarTapAt = 0;
+let toolbarOverlayOpen = false;
 export function markToolbarTap(): void {
   lastToolbarTapAt = Date.now();
 }
 export function isToolbarTapRecent(ms = 450): boolean {
   return Date.now() - lastToolbarTapAt < ms;
+}
+export function setToolbarOverlayOpen(open: boolean): void {
+  toolbarOverlayOpen = open;
+  if (!open) {
+    lastToolbarTapAt = Date.now();
+  }
+}
+export function isToolbarOverlayOpen(): boolean {
+  return toolbarOverlayOpen;
 }
 
 export type InlineFormatAction =
@@ -68,7 +78,7 @@ export type InlineFormatAction =
   | { type: 'strike' }
   | { type: 'highlight'; color?: HighlightSwatch }
   | { type: 'code' }
-  | { type: 'wikilink' }
+  | { type: 'wikilink'; target?: string; url?: string; remove?: boolean }
   | { type: 'clearFormat' }
   | { type: 'size'; size: TextSizeTier }
   | { type: 'color'; color: 'default' | 'teal' | 'crimson' | 'amber' }
@@ -364,7 +374,16 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
             <button type="button" onClick={() => fire({ type: 'insertTag' })} aria-label="插入标签" title="插入 #标签" className={iconBtnClass} style={{ color: 'var(--ink-secondary)' }}>
               <Hash size={16} />
             </button>
-            <button type="button" onClick={() => fire({ type: 'wikilink' })} aria-label="插入双链" aria-pressed={activeFormats.wikilink} title="双链跳转" className={iconBtnClass} style={activeStyle(activeFormats.wikilink, 'var(--fmt-link)')}>
+            <button
+              type="button"
+              data-link-toolbar-trigger="true"
+              onClick={() => fire({ type: 'wikilink' })}
+              aria-label="插入链接"
+              aria-pressed={activeFormats.wikilink}
+              title="添加站内笔记或网页链接"
+              className={iconBtnClass}
+              style={activeStyle(activeFormats.wikilink, 'var(--fmt-link)')}
+            >
               <LinkSimple size={16} />
             </button>
 

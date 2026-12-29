@@ -363,7 +363,7 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
                   if (!editable) return;
                   const sel = window.getSelection()?.toString().trim();
                   if (sel) return;
-                  if ((e.target as HTMLElement).closest('[role="button"], button, input[type="checkbox"]')) return;
+                  if ((e.target as HTMLElement).closest('[role="button"], button, a, input[type="checkbox"]')) return;
                   e.stopPropagation();
                   setEditingId(node.id);
                 }}

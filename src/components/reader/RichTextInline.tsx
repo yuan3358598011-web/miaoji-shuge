@@ -28,6 +28,8 @@ export function getFormatWrapper(
     case 'code':
       return { prefix: '`', suffix: '`' };
     case 'wikilink':
+      if (action.url) return { prefix: '[', suffix: `](${action.url})` };
+      if (action.target) return { prefix: `[[${action.target}|`, suffix: ']]' };
       return { prefix: '[[', suffix: ']]' };
     case 'size':
       if (action.size === 'base') return { prefix: '', suffix: '' };
@@ -41,6 +43,7 @@ export function getFormatWrapper(
 export function stripInlineFormatting(text: string): string {
   return text
     .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, t: string, a?: string) => a ?? t)
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1')
     .replace(/\*\*([^*\n]+)\*\*/g, '$1')
     .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1$2')
     .replace(/~~([^~\n]+)~~/g, '$1')
@@ -136,7 +139,7 @@ function renderPlainWithAutoLinks(
 }
 
 /**
- * Render inline rich Markdown tokens (`[[wikilink]]`, `==highlight==`, `**bold**`, `*italic*`,
+ * Render inline rich Markdown tokens (`[[wikilink]]`, `[label](https://...)`, `==highlight==`, `**bold**`, `*italic*`,
  * `~~strike~~`, `<u>u</u>`, `` `code` ``, `<span class="fmt-...">...</span>`, `#tag`) as true inline React nodes.
  */
 export function renderRichInlineTokens(
@@ -147,7 +150,7 @@ export function renderRichInlineTokens(
   if (!text) return null;
 
   const tokenRe =
-    /(\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|==([^=\n]+)==|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|<u>([\s\S]*?)<\/u>|`([^`\n]+)`|<span class="(fmt-[a-z0-9-\s]+)">([\s\S]*?)<\/span>|\*([^*\n]+)\*|(#[\u4e00-\u9fffA-Za-z0-9_-]{1,20}))/g;
+    /(\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|==([^=\n]+)==|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|<u>([\s\S]*?)<\/u>|`([^`\n]+)`|<span class="(fmt-[a-z0-9-\s]+)">([\s\S]*?)<\/span>|\*([^*\n]+)\*|(#[\u4e00-\u9fffA-Za-z0-9_-]{1,20}))/g;
 
   const nodes: React.ReactNode[] = [];
   let cursor = 0;
@@ -184,22 +187,38 @@ export function renderRichInlineTokens(
           {label}
         </span>
       );
-    } else if (match[4] !== undefined) {
-      nodes.push(<mark key={key} className="fmt-hl">{match[4]}</mark>);
-    } else if (match[5] !== undefined) {
-      nodes.push(<strong key={key} className="fmt-b font-bold">{match[5]}</strong>);
+    } else if (match[4] !== undefined && match[5] !== undefined) {
+      const label = match[4];
+      const url = match[5];
+      nodes.push(
+        <a
+          key={key}
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="fmt-extlink"
+          title={url}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {renderRichInlineTokens(label, `${key}-lbl`, opts ? { onWikiLinkClick: opts.onWikiLinkClick } : undefined)}
+        </a>
+      );
     } else if (match[6] !== undefined) {
-      nodes.push(<span key={key} className="fmt-s">{match[6]}</span>);
+      nodes.push(<mark key={key} className="fmt-hl">{match[6]}</mark>);
     } else if (match[7] !== undefined) {
-      nodes.push(<span key={key} className="fmt-u">{match[7]}</span>);
+      nodes.push(<strong key={key} className="fmt-b font-bold">{match[7]}</strong>);
     } else if (match[8] !== undefined) {
-      nodes.push(<code key={key} className="fmt-code">{match[8]}</code>);
-    } else if (match[9] !== undefined && match[10] !== undefined) {
-      nodes.push(<span key={key} className={match[9]}>{match[10]}</span>);
-    } else if (match[11] !== undefined) {
-      nodes.push(<em key={key} className="fmt-i">{match[11]}</em>);
-    } else if (match[12] !== undefined) {
-      nodes.push(<span key={key} className="fmt-tag">{match[12]}</span>);
+      nodes.push(<span key={key} className="fmt-s">{match[8]}</span>);
+    } else if (match[9] !== undefined) {
+      nodes.push(<span key={key} className="fmt-u">{match[9]}</span>);
+    } else if (match[10] !== undefined) {
+      nodes.push(<code key={key} className="fmt-code">{match[10]}</code>);
+    } else if (match[11] !== undefined && match[12] !== undefined) {
+      nodes.push(<span key={key} className={match[11]}>{match[12]}</span>);
+    } else if (match[13] !== undefined) {
+      nodes.push(<em key={key} className="fmt-i">{match[13]}</em>);
+    } else if (match[14] !== undefined) {
+      nodes.push(<span key={key} className="fmt-tag">{match[14]}</span>);
     }
     cursor = match.index + match[0].length;
   }
@@ -225,7 +244,7 @@ function escapeHtml(raw: string): string {
 export function inlineTokensToHtml(text: string): string {
   if (!text) return '';
   const tokenRe =
-    /(\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|==([^=\n]+)==|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|<u>([\s\S]*?)<\/u>|`([^`\n]+)`|<span class="(fmt-[a-z0-9-\s]+)">([\s\S]*?)<\/span>|\*([^*\n]+)\*|(#[\u4e00-\u9fffA-Za-z0-9_-]{1,20}))/g;
+    /(\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|==([^=\n]+)==|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|<u>([\s\S]*?)<\/u>|`([^`\n]+)`|<span class="(fmt-[a-z0-9-\s]+)">([\s\S]*?)<\/span>|\*([^*\n]+)\*|(#[\u4e00-\u9fffA-Za-z0-9_-]{1,20}))/g;
 
   let out = '';
   let cursor = 0;
@@ -239,22 +258,25 @@ export function inlineTokensToHtml(text: string): string {
       const target = match[2].trim();
       const label = (match[3] ?? match[2]).trim();
       out += `<span class="fmt-wikilink" data-wiki="${escapeHtml(target)}">${escapeHtml(label)}</span>`;
-    } else if (match[4] !== undefined) {
-      out += `<mark class="fmt-hl">${inlineTokensToHtml(match[4])}</mark>`;
-    } else if (match[5] !== undefined) {
-      out += `<strong class="fmt-b font-bold">${inlineTokensToHtml(match[5])}</strong>`;
+    } else if (match[4] !== undefined && match[5] !== undefined) {
+      const safeUrl = escapeHtml(match[5]);
+      out += `<a class="fmt-extlink" href="${safeUrl}" data-href="${safeUrl}" target="_blank" rel="noopener noreferrer">${inlineTokensToHtml(match[4])}</a>`;
     } else if (match[6] !== undefined) {
-      out += `<span class="fmt-s">${inlineTokensToHtml(match[6])}</span>`;
+      out += `<mark class="fmt-hl">${inlineTokensToHtml(match[6])}</mark>`;
     } else if (match[7] !== undefined) {
-      out += `<span class="fmt-u">${inlineTokensToHtml(match[7])}</span>`;
+      out += `<strong class="fmt-b font-bold">${inlineTokensToHtml(match[7])}</strong>`;
     } else if (match[8] !== undefined) {
-      out += `<code class="fmt-code">${escapeHtml(match[8])}</code>`;
-    } else if (match[9] !== undefined && match[10] !== undefined) {
-      out += `<span class="${escapeHtml(match[9])}">${inlineTokensToHtml(match[10])}</span>`;
-    } else if (match[11] !== undefined) {
-      out += `<em class="fmt-i">${inlineTokensToHtml(match[11])}</em>`;
-    } else if (match[12] !== undefined) {
-      out += `<span class="fmt-tag">${escapeHtml(match[12])}</span>`;
+      out += `<span class="fmt-s">${inlineTokensToHtml(match[8])}</span>`;
+    } else if (match[9] !== undefined) {
+      out += `<span class="fmt-u">${inlineTokensToHtml(match[9])}</span>`;
+    } else if (match[10] !== undefined) {
+      out += `<code class="fmt-code">${escapeHtml(match[10])}</code>`;
+    } else if (match[11] !== undefined && match[12] !== undefined) {
+      out += `<span class="${escapeHtml(match[11])}">${inlineTokensToHtml(match[12])}</span>`;
+    } else if (match[13] !== undefined) {
+      out += `<em class="fmt-i">${inlineTokensToHtml(match[13])}</em>`;
+    } else if (match[14] !== undefined) {
+      out += `<span class="fmt-tag">${escapeHtml(match[14])}</span>`;
     }
     cursor = match.index + match[0].length;
   }
@@ -302,6 +324,10 @@ function serializeDomNode(node: Node): string {
   }
   if (tag === 'CODE' || el.classList.contains('fmt-code')) {
     return `\`${inner}\``;
+  }
+  if (tag === 'A' || el.classList.contains('fmt-extlink')) {
+    const href = (el.getAttribute('data-href') ?? el.getAttribute('href') ?? '').trim();
+    return href ? `[${inner}](${href})` : inner;
   }
   if (el.classList.contains('fmt-wikilink')) {
     const target = el.getAttribute('data-wiki') ?? inner;

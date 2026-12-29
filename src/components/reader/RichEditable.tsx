@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import {
   DEFAULT_ACTIVE_FORMATS,
+  isToolbarOverlayOpen,
   isToolbarTapRecent,
   type ActiveFormatState,
   type HighlightSwatch,
@@ -22,6 +23,9 @@ export interface RichEditorHandle {
   element: HTMLElement;
   getText: () => string;
   getCleanText: () => string;
+  hasSelection: () => boolean;
+  getSelectedText: () => string;
+  getSelectionRect: () => DOMRect | null;
   saveSelection: () => void;
   restoreSelection: () => boolean;
   getActiveFormats: () => ActiveFormatState;
@@ -61,6 +65,7 @@ interface RichEditableProps {
 const SIZE_SELECTOR = '.fmt-sm, .fmt-md, .fmt-lg, .fmt-xl';
 const COLOR_SELECTOR = '[class*="fmt-color-"]';
 const HIGHLIGHT_SELECTOR = 'mark, .fmt-hl, .fmt-hl-amber, .fmt-hl-teal, .fmt-hl-crimson, .fmt-hl-slate';
+const LINK_SELECTOR = '.fmt-wikilink, .fmt-extlink, a[href]';
 
 /**
  * Compute character offset using the exact same TreeWalker(SHOW_TEXT) traversal as restoreCleanCharRange
@@ -174,7 +179,7 @@ function stripMatchingDescendants(container: DocumentFragment | HTMLElement, sel
   return matches.length > 0;
 }
 
-const EMPTY_FORMAT_SELECTOR = 'span, mark, strong, b, em, i, u, s, del, strike, code';
+const EMPTY_FORMAT_SELECTOR = 'span, mark, strong, b, em, i, u, s, del, strike, code, a';
 
 /**
  * Iteratively remove empty inline format wrappers (e.g. `<span class="fmt-xl"></span>`,
@@ -251,9 +256,18 @@ function createWrapperForAction(
       return { el, selector: 'code, .fmt-code' };
     }
     case 'wikilink': {
+      if (action.url) {
+        const el = document.createElement('a');
+        el.className = 'fmt-extlink';
+        el.setAttribute('href', action.url);
+        el.setAttribute('data-href', action.url);
+        el.setAttribute('target', '_blank');
+        el.setAttribute('rel', 'noopener noreferrer');
+        return { el, selector: LINK_SELECTOR };
+      }
       const el = document.createElement('span');
       el.className = 'fmt-wikilink';
-      return { el, selector: '.fmt-wikilink' };
+      return { el, selector: LINK_SELECTOR };
     }
     case 'size': {
       if (action.size === 'base') return null;
@@ -308,7 +322,7 @@ function inspectActiveFormats(
     underline: has('u, .fmt-u'),
     strike: has('s, del, strike, .fmt-s'),
     code: has('code, .fmt-code'),
-    wikilink: has('.fmt-wikilink'),
+    wikilink: has(LINK_SELECTOR),
     size,
     color,
     highlight,
@@ -448,6 +462,66 @@ export const RichEditable: React.FC<RichEditableProps> = ({
     element: el,
     getText: () => (elRef.current ? htmlToInlineMarkdown(elRef.current) : lastSerializedRef.current),
     getCleanText: () => elRef.current?.textContent ?? '',
+    hasSelection: () => {
+      const root = elRef.current;
+      if (!root || !root.isConnected) return false;
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0) {
+        const r = sel.getRangeAt(0);
+        if (root.contains(r.commonAncestorContainer) && !r.collapsed) return true;
+      }
+      if (savedOffsetsRef.current && savedOffsetsRef.current.end > savedOffsetsRef.current.start) {
+        return true;
+      }
+      if (
+        savedRangeRef.current &&
+        root.contains(savedRangeRef.current.commonAncestorContainer) &&
+        !savedRangeRef.current.collapsed
+      ) {
+        return true;
+      }
+      return false;
+    },
+    getSelectedText: () => {
+      const root = elRef.current;
+      if (!root || !root.isConnected) return '';
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0) {
+        const r = sel.getRangeAt(0);
+        if (root.contains(r.commonAncestorContainer) && !r.collapsed) {
+          return r.toString();
+        }
+      }
+      if (savedOffsetsRef.current && savedOffsetsRef.current.end > savedOffsetsRef.current.start) {
+        return (root.textContent ?? '').slice(savedOffsetsRef.current.start, savedOffsetsRef.current.end);
+      }
+      if (savedRangeRef.current && root.contains(savedRangeRef.current.commonAncestorContainer)) {
+        return savedRangeRef.current.toString();
+      }
+      return '';
+    },
+    getSelectionRect: () => {
+      const root = elRef.current;
+      if (!root || !root.isConnected) return null;
+      const sel = window.getSelection();
+      let range: Range | null = null;
+      if (sel && sel.rangeCount > 0) {
+        const r = sel.getRangeAt(0);
+        if (root.contains(r.commonAncestorContainer)) range = r;
+      }
+      if (!range && savedRangeRef.current && root.contains(savedRangeRef.current.commonAncestorContainer)) {
+        range = savedRangeRef.current;
+      }
+      if (range) {
+        const rect = range.getBoundingClientRect();
+        if (rect && (rect.width > 0 || rect.height > 0)) return rect;
+        const firstClientRect = range.getClientRects()[0];
+        if (firstClientRect && (firstClientRect.width > 0 || firstClientRect.height > 0)) {
+          return firstClientRect;
+        }
+      }
+      return root.getBoundingClientRect();
+    },
     saveSelection,
     restoreSelection,
     getActiveFormats: () => {
@@ -522,6 +596,28 @@ export const RichEditable: React.FC<RichEditableProps> = ({
         action.type !== 'color'
       ) {
         return null;
+      }
+
+      // Remove existing link cleanly even when cursor is collapsed inside a link
+      if (action.type === 'wikilink' && action.remove) {
+        let existingLink = findMatchingAncestor(range.commonAncestorContainer, root, LINK_SELECTOR);
+        while (existingLink) {
+          unwrapElement(existingLink);
+          existingLink = findMatchingAncestor(range.commonAncestorContainer, root, LINK_SELECTOR);
+        }
+        if (hasSelection) {
+          const refreshed = restoreCleanCharRange(root, cleanStart, cleanEnd);
+          if (refreshed) {
+            const frag = refreshed.extractContents();
+            stripMatchingDescendants(frag, LINK_SELECTOR);
+            refreshed.insertNode(frag);
+          }
+        }
+        pruneEmptyFormatTags(root);
+        root.normalize();
+        keepSelectionAlive(cleanStart, cleanEnd);
+        const md = commitNow();
+        return { nextMarkdown: md };
       }
 
       // Never insert junk placeholder text when nothing is selected; signal caller to show a calm toast
@@ -630,6 +726,40 @@ export const RichEditable: React.FC<RichEditableProps> = ({
         keepSelectionAlive(cleanStart, cleanEnd);
         const md = commitNow();
         return { nextMarkdown: md };
+      }
+
+      // When explicit target or url is provided for wikilink, replace any existing link cleanly instead of toggling off
+      if (action.type === 'wikilink' && (action.url || action.target)) {
+        let existingLink = findMatchingAncestor(range.commonAncestorContainer, root, LINK_SELECTOR);
+        while (existingLink) {
+          unwrapElement(existingLink);
+          existingLink = findMatchingAncestor(range.commonAncestorContainer, root, LINK_SELECTOR);
+        }
+        pruneEmptyFormatTags(root);
+        root.normalize();
+        const refreshed = restoreCleanCharRange(root, cleanStart, cleanEnd);
+        if (!refreshed) return null;
+
+        const selectedCleanText = refreshed.toString();
+        const contents = refreshed.extractContents();
+        stripMatchingDescendants(contents, LINK_SELECTOR);
+        const wrapper = spec.el;
+        wrapper.appendChild(contents);
+        if (!action.url) {
+          const targetVal = (action.target ?? wrapper.textContent ?? '').trim();
+          wrapper.setAttribute('data-wiki', targetVal);
+        }
+        refreshed.insertNode(wrapper);
+        pruneEmptyFormatTags(root);
+        root.normalize();
+        keepSelectionAlive(cleanStart, cleanEnd);
+        const md = commitNow();
+        return {
+          nextMarkdown: md,
+          selectedCleanText,
+          start: cleanStart,
+          end: cleanEnd,
+        };
       }
 
       // Toggle OFF if already wrapped in matching ancestor OR fully covered by matching spans
@@ -822,8 +952,8 @@ export const RichEditable: React.FC<RichEditableProps> = ({
         }
         if (onBlurValue) {
           window.setTimeout(() => {
-            // Do NOT unmount the editor when blur was caused by tapping the formatting toolbar!
-            if (isToolbarTapRecent(550)) return;
+            // Do NOT unmount the editor when blur was caused by tapping the formatting toolbar or an open toolbar popover!
+            if (isToolbarTapRecent(550) || isToolbarOverlayOpen()) return;
             onBlurValue(md);
           }, 180);
         }

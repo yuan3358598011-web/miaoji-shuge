@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import katex from 'katex';
 import {
   CaretLeft,
@@ -22,6 +23,11 @@ import {
   LockOpen,
   StopCircle,
   SidebarSimple,
+  MagnifyingGlass,
+  BookOpen,
+  FileText,
+  LinkBreak,
+  X,
 } from '@phosphor-icons/react';
 import type {
   AiProviderConfig,
@@ -40,6 +46,7 @@ import { MindMapView } from './MindMapView';
 import {
   DEFAULT_ACTIVE_FORMATS,
   FormattingToolbar,
+  setToolbarOverlayOpen,
   type ActiveFormatState,
   type InlineFormatAction,
 } from './FormattingToolbar';
@@ -51,8 +58,11 @@ import {
 } from '../../core/connectors/wikilinks';
 import { renderRichInlineTokens } from './RichTextInline';
 import {
+  countOutlineNodesRecursive,
   createOutlineNodeId,
   extractEditableOutlineFromMarkdown,
+  insertTableIntoBlocks,
+  insertTableIntoNoteMarkdown,
   parseStructuredNoteToSegments,
   serializeOutlineToMarkdown,
   splitMarkdownNoteWithTables,
@@ -245,6 +255,23 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const handleWikiLinkClick = (rawTarget: string) => {
     const resolved = resolveWikiLink(rawTarget, knowledgeLinkIndex);
     if (!resolved) {
+      const bookHit = libraryBooks.find(
+        (b) => b.title.trim().toLowerCase() === rawTarget.trim().toLowerCase()
+      );
+      if (bookHit) {
+        const firstCh = libraryChapters
+          .filter((c) => c.bookId === bookHit.id)
+          .sort((a, b) => a.order - b.order)[0];
+        if (firstCh) {
+          if (bookHit.id === book.id) {
+            handleSelectChapter(firstCh.id);
+            showWikiToast(`已跳转至「${firstCh.title}」`);
+          } else if (onJumpToBook) {
+            onJumpToBook(bookHit.id, firstCh.id);
+          }
+          return;
+        }
+      }
       showWikiToast(`暂未找到「${rawTarget}」对应的母标题，可在左侧知识库搜索`);
       return;
     }
@@ -272,6 +299,22 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const [typoOpen, setTypoOpen] = useState(false);
   const [aiSheetOpen, setAiSheetOpen] = useState(false);
   const [pdfOpen, setPdfOpen] = useState(false);
+  const [pendingDeleteOutline, setPendingDeleteOutline] = useState<{
+    blockId: string;
+    nodeCount: number;
+  } | null>(null);
+  const [linkPicker, setLinkPicker] = useState<{
+    editor: RichEditorHandle;
+    anchorRect: { left: number; top: number; bottom: number; width: number; height: number };
+    selectedText: string;
+    hasExisting: boolean;
+  } | null>(null);
+  const [linkTab, setLinkTab] = useState<'internal' | 'external'>('internal');
+  const [linkSearchQuery, setLinkSearchQuery] = useState('');
+  const [linkUrlInput, setLinkUrlInput] = useState('');
+  const [linkUrlError, setLinkUrlError] = useState('');
+  const linkPopoverRef = useRef<HTMLDivElement | null>(null);
+  const [linkPopoverPos, setLinkPopoverPos] = useState<{ left: number; top: number } | null>(null);
   const [sourceFilter, setSourceFilter] = useState<Record<Highlight['source'], boolean>>({
     import: true,
     rule: true,
@@ -290,6 +333,139 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const [activeFormats, setActiveFormats] = useState<ActiveFormatState>(DEFAULT_ACTIVE_FORMATS);
   const [expandSignal, setExpandSignal] = useState(0);
   const [collapseSignal, setCollapseSignal] = useState(0);
+
+  const closeLinkPicker = () => {
+    setLinkPicker(null);
+    setLinkPopoverPos(null);
+    setLinkUrlError('');
+    setToolbarOverlayOpen(false);
+  };
+
+  useEffect(() => {
+    return () => setToolbarOverlayOpen(false);
+  }, []);
+
+  useEffect(() => {
+    if (!editMode) {
+      closeLinkPicker();
+    }
+  }, [editMode]);
+
+  useEffect(() => {
+    closeLinkPicker();
+  }, [activeChapter?.id, viewMode]);
+
+  useEffect(() => {
+    if (!linkPicker) return;
+    const onOutsidePointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest('[data-link-popover="true"]')) return;
+      if (target.closest('[data-link-toolbar-trigger="true"]')) return;
+      closeLinkPicker();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        closeLinkPicker();
+      }
+    };
+    document.addEventListener('pointerdown', onOutsidePointerDown, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onOutsidePointerDown, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [linkPicker]);
+
+  useLayoutEffect(() => {
+    if (!linkPicker || typeof window === 'undefined') return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const popW = Math.min(320, vw - 24);
+    const popH = linkPopoverRef.current?.offsetHeight || 280;
+    const left = Math.min(Math.max(12, linkPicker.anchorRect.left), vw - popW - 12);
+    let top: number;
+    if (linkPicker.anchorRect.bottom + 8 + popH <= vh - 12) {
+      top = linkPicker.anchorRect.bottom + 8;
+    } else if (linkPicker.anchorRect.top - 8 - popH >= 12) {
+      top = linkPicker.anchorRect.top - 8 - popH;
+    } else {
+      top = Math.max(12, Math.min(linkPicker.anchorRect.bottom + 8, vh - popH - 12));
+    }
+    setLinkPopoverPos({ left, top });
+  }, [linkPicker, linkTab, linkSearchQuery, linkUrlError]);
+
+  const internalLinkCandidates = useMemo(() => {
+    const items: Array<{
+      id: string;
+      title: string;
+      subtitle: string;
+      kind: 'book' | 'chapter' | 'heading';
+      isCurrentBook: boolean;
+    }> = [];
+    const seen = new Set<string>();
+    const bookMap = new Map(libraryBooks.map((b) => [b.id, b.title]));
+
+    const pushItem = (item: {
+      id: string;
+      title: string;
+      subtitle: string;
+      kind: 'book' | 'chapter' | 'heading';
+      isCurrentBook: boolean;
+    }) => {
+      const key = item.title.trim().toLowerCase();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      items.push(item);
+    };
+
+    for (const ch of libraryChapters) {
+      const bTitle = bookMap.get(ch.bookId) ?? '未命名笔记';
+      pushItem({
+        id: `ch-${ch.id}`,
+        title: ch.title.trim(),
+        subtitle: bTitle,
+        kind: 'chapter',
+        isCurrentBook: ch.bookId === book.id,
+      });
+    }
+
+    for (const target of knowledgeLinkIndex.values()) {
+      if (target.nodeId) {
+        pushItem({
+          id: `node-${target.chapterId}-${target.nodeId}-${target.title}`,
+          title: target.title.trim(),
+          subtitle: `${target.bookTitle} / ${target.chapterTitle}`,
+          kind: 'heading',
+          isCurrentBook: target.bookId === book.id,
+        });
+      }
+    }
+
+    for (const b of libraryBooks) {
+      pushItem({
+        id: `book-${b.id}`,
+        title: b.title.trim(),
+        subtitle: `共 ${b.chapterCount} 章`,
+        kind: 'book',
+        isCurrentBook: b.id === book.id,
+      });
+    }
+
+    items.sort((a, b) => Number(b.isCurrentBook) - Number(a.isCurrentBook));
+    return items;
+  }, [libraryBooks, libraryChapters, knowledgeLinkIndex, book.id]);
+
+  const filteredLinkCandidates = useMemo(() => {
+    const q = linkSearchQuery.trim().toLowerCase();
+    if (!q) return internalLinkCandidates.slice(0, 30);
+    return internalLinkCandidates
+      .filter(
+        (item) =>
+          item.title.toLowerCase().includes(q) || item.subtitle.toLowerCase().includes(q)
+      )
+      .slice(0, 30);
+  }, [internalLinkCandidates, linkSearchQuery]);
 
   // Sync toolbar active-format highlight with live cursor/selection
   useEffect(() => {
@@ -464,6 +640,26 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     scheduleChapterSave({ blocks: nextBlocks });
   };
 
+  const isOutlineBlockEmpty = (items: OutlineNode[]): boolean => {
+    if (items.length === 0) return true;
+    if (items.length === 1) {
+      const first = items[0];
+      return !first.text.trim() && !(first.note?.trim()) && first.children.length === 0;
+    }
+    return false;
+  };
+
+  const handleRequestDeleteOutline = (blockId: string, items: OutlineNode[]) => {
+    if (isOutlineBlockEmpty(items)) {
+      handleDeleteBlock(blockId);
+      return;
+    }
+    setPendingDeleteOutline({
+      blockId,
+      nodeCount: countOutlineNodesRecursive(items),
+    });
+  };
+
   const handleAddBlock = (type: 'paragraph' | 'outline') => {
     const newBlock: RichBlock =
       type === 'outline'
@@ -594,13 +790,23 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           Array.from({ length: action.cols }, (_, c) => `单元格 ${r + 1}-${c + 1}`)
         ),
       };
+      const liveEditor =
+        activeOutlineEditorRef.current && activeOutlineEditorRef.current.element.isConnected
+          ? activeOutlineEditorRef.current
+          : null;
       if (viewMode === 'note') {
         const mdTable = [headerRow, sepRow, ...bodyRows].join('\n');
-        const nextMd = `${draftNoteMd.trimEnd()}\n\n${mdTable}\n`;
+        const nextMd = insertTableIntoNoteMarkdown(
+          draftNoteMd,
+          mdTable,
+          activeChapter?.id ?? '',
+          liveEditor?.id,
+          liveEditor?.getText()
+        );
         setDraftNoteMd(nextMd);
         scheduleChapterSave({ structuredNoteMd: nextMd });
       } else {
-        const nextBlocks = [...draftBlocks, tableBlock];
+        const nextBlocks = insertTableIntoBlocks(draftBlocks, tableBlock, liveEditor?.id);
         setDraftBlocks(nextBlocks);
         scheduleChapterSave({ blocks: nextBlocks });
       }
@@ -608,8 +814,37 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     }
 
     const editor = activeOutlineEditorRef.current;
-    if (!editor) {
+    if (!editor || !editor.element.isConnected) {
       showWikiToast('请先点击需要编辑的段落或大纲节点');
+      return;
+    }
+
+    if (action.type === 'wikilink' && !action.target && !action.url && !action.remove) {
+      if (linkPicker) {
+        closeLinkPicker();
+        return;
+      }
+      editor.saveSelection();
+      const formats = editor.getActiveFormats();
+      if (!editor.hasSelection() && !formats.hasSelection) {
+        showWikiToast('请先选中需要添加链接的文字');
+        return;
+      }
+      const rect = editor.getSelectionRect();
+      const anchorRect = rect
+        ? { left: rect.left, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height }
+        : { left: 24, top: 140, bottom: 164, width: 120, height: 24 };
+      setToolbarOverlayOpen(true);
+      setLinkTab('internal');
+      setLinkSearchQuery('');
+      setLinkUrlInput('');
+      setLinkUrlError('');
+      setLinkPicker({
+        editor,
+        anchorRect,
+        selectedText: editor.getSelectedText().trim(),
+        hasExisting: formats.wikilink,
+      });
       return;
     }
 
@@ -1024,33 +1259,48 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         );
       }
       return (
-        <OutlineTreeBlock
-          key={blk.id}
-          items={blk.items}
-          rootTitle={activeChapter?.title ?? book.title}
-          editable={editMode}
-          expandSignal={expandSignal}
-          collapseSignal={collapseSignal}
-          onActiveEditorChange={(ed) => {
-            if (ed) activeOutlineEditorRef.current = ed;
-          }}
-          onChangeItems={(nextItems) => {
-            handleUpdateBlock(blk.id, (b) => (b.type === 'outline' ? { ...b, items: nextItems } : b));
-            if (activeChapter) {
-              const nextMd = serializeOutlineToMarkdown(nextItems, activeChapter.title);
-              setDraftNoteMd(nextMd);
-              scheduleChapterSave({
-                blocks: draftBlocks.map((b) =>
-                  b.id === blk.id && b.type === 'outline' ? { ...b, items: nextItems } : b
-                ),
-                structuredNoteMd: nextMd,
-              });
-            }
-          }}
-          onOpenMindMap={() => setNoteViewStyle('mindmap')}
-          renderText={renderHighlightedText}
-          onMouseUpText={handleParagraphMouseUp}
-        />
+        <div key={blk.id} className="my-4 min-w-0 max-w-full" onClick={(e) => e.stopPropagation()}>
+          {editMode && (
+            <div className="flex items-center justify-end mb-1 min-w-0">
+              <button
+                type="button"
+                onClick={() => handleRequestDeleteOutline(blk.id, blk.items)}
+                aria-label="删除大纲"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-transparent border-0 cursor-pointer opacity-75 hover:opacity-100 shrink-0"
+                style={{ fontSize: '13px', color: 'var(--ink-tertiary)' }}
+              >
+                <Trash size={15} />
+                <span>删除大纲</span>
+              </button>
+            </div>
+          )}
+          <OutlineTreeBlock
+            items={blk.items}
+            rootTitle={activeChapter?.title ?? book.title}
+            editable={editMode}
+            expandSignal={expandSignal}
+            collapseSignal={collapseSignal}
+            onActiveEditorChange={(ed) => {
+              if (ed) activeOutlineEditorRef.current = ed;
+            }}
+            onChangeItems={(nextItems) => {
+              handleUpdateBlock(blk.id, (b) => (b.type === 'outline' ? { ...b, items: nextItems } : b));
+              if (activeChapter) {
+                const nextMd = serializeOutlineToMarkdown(nextItems, activeChapter.title);
+                setDraftNoteMd(nextMd);
+                scheduleChapterSave({
+                  blocks: draftBlocks.map((b) =>
+                    b.id === blk.id && b.type === 'outline' ? { ...b, items: nextItems } : b
+                  ),
+                  structuredNoteMd: nextMd,
+                });
+              }
+            }}
+            onOpenMindMap={() => setNoteViewStyle('mindmap')}
+            renderText={renderHighlightedText}
+            onMouseUpText={handleParagraphMouseUp}
+          />
+        </div>
       );
     }
     if (blk.type === 'table') {
@@ -2403,6 +2653,261 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           </div>
         </div>
       </BottomSheet>
+
+      <BottomSheet
+        open={Boolean(pendingDeleteOutline)}
+        onClose={() => setPendingDeleteOutline(null)}
+        title="删除大纲确认"
+        detent="half"
+      >
+        {pendingDeleteOutline && (
+          <div className="space-y-5">
+            <p className="m-0 leading-relaxed" style={{ fontSize: '15px', color: 'var(--ink-secondary)' }}>
+              当前大纲包含 <span className="tabular-nums font-medium" style={{ color: 'var(--ink-primary)' }}>{pendingDeleteOutline.nodeCount}</span> 个节点，删除后将从本节原文章节内容中移除。
+            </p>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteOutline(null)}
+                className="flex-1 h-11 rounded-xl border-0 cursor-pointer font-medium"
+                style={{ background: 'var(--bg-subtle)', color: 'var(--ink-primary)', fontSize: '15px' }}
+              >
+                保留大纲
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetId = pendingDeleteOutline.blockId;
+                  setPendingDeleteOutline(null);
+                  handleDeleteBlock(targetId);
+                }}
+                className="flex-1 h-11 rounded-xl border-0 cursor-pointer font-medium"
+                style={{ background: 'var(--danger)', color: '#FFFFFF', fontSize: '15px' }}
+              >
+                确认删除
+              </button>
+            </div>
+          </div>
+        )}
+      </BottomSheet>
+
+      {linkPicker && typeof document !== 'undefined' && createPortal(
+        <div
+          ref={linkPopoverRef}
+          data-link-popover="true"
+          role="dialog"
+          aria-label="添加链接"
+          onPointerDown={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className="fixed z-50 rounded-2xl p-3 animate-pop-in flex flex-col gap-2.5"
+          style={{
+            width: 'min(320px, calc(100vw - 24px))',
+            left: `${linkPopoverPos?.left ?? Math.min(Math.max(12, linkPicker.anchorRect.left), window.innerWidth - Math.min(320, window.innerWidth - 24) - 12)}px`,
+            top: `${linkPopoverPos?.top ?? Math.max(12, linkPicker.anchorRect.bottom + 8)}px`,
+            background: 'var(--bg-surface)',
+            border: '1px solid var(--hairline)',
+            boxShadow: '0 10px 28px -6px rgba(0, 0, 0, 0.14)',
+            color: 'var(--ink-primary)',
+            fontFamily: 'var(--font-sans)',
+            fontSize: '13px',
+          }}
+        >
+          <div className="flex items-center gap-2">
+            <div className="flex-1 min-w-0">
+              <SegmentedControl
+                ariaLabel="链接类型"
+                value={linkTab}
+                onChange={(val) => {
+                  setLinkTab(val);
+                  setLinkUrlError('');
+                }}
+                fullWidth
+                size="sm"
+                options={[
+                  { id: 'internal', label: '站内笔记' },
+                  { id: 'external', label: '外部网页' },
+                ]}
+              />
+            </div>
+            {linkPicker.hasExisting && (
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  const res = linkPicker.editor.applyFormat({ type: 'wikilink', remove: true });
+                  if (res && !res.noSelection) {
+                    setActiveFormats(linkPicker.editor.getActiveFormats());
+                    showWikiToast('已移除链接');
+                  }
+                  closeLinkPicker();
+                }}
+                aria-label="移除链接"
+                title="移除链接"
+                className="h-8 px-2.5 rounded-full border-0 cursor-pointer inline-flex items-center gap-1 shrink-0"
+                style={{ background: 'var(--danger-soft)', color: 'var(--danger)', fontSize: '13px' }}
+              >
+                <LinkBreak size={14} />
+                <span>移除</span>
+              </button>
+            )}
+          </div>
+
+          {linkTab === 'internal' ? (
+            <div className="flex flex-col gap-2">
+              <div
+                className="flex items-center gap-2 px-2.5 h-9 rounded-xl"
+                style={{ background: 'var(--bg-subtle)' }}
+              >
+                <MagnifyingGlass size={14} style={{ color: 'var(--ink-tertiary)' }} className="shrink-0" />
+                <input
+                  type="text"
+                  inputMode="search"
+                  autoFocus
+                  value={linkSearchQuery}
+                  onChange={(e) => setLinkSearchQuery(e.target.value)}
+                  placeholder="搜索书名、章节或标题…"
+                  className="flex-1 min-w-0 bg-transparent border-0 outline-none p-0"
+                  style={{ fontSize: '13px', color: 'var(--ink-primary)' }}
+                />
+                {linkSearchQuery && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setLinkSearchQuery('')}
+                    aria-label="清空搜索"
+                    className="bg-transparent border-0 p-0 cursor-pointer flex items-center shrink-0"
+                    style={{ color: 'var(--ink-tertiary)' }}
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+
+              <div className="max-h-48 overflow-y-auto divide-y divide-[var(--hairline)]">
+                {filteredLinkCandidates.length === 0 ? (
+                  <div className="py-5 px-2 text-center space-y-2" style={{ fontSize: '13px', color: 'var(--ink-tertiary)' }}>
+                    <div>未找到匹配的站内笔记或标题</div>
+                    {linkSearchQuery.trim() && (
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => setLinkSearchQuery('')}
+                        className="px-3 h-8 rounded-full border-0 cursor-pointer"
+                        style={{ background: 'var(--bg-subtle)', color: 'var(--ink-primary)', fontSize: '13px' }}
+                      >
+                        清空搜索
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  filteredLinkCandidates.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        const res = linkPicker.editor.applyFormat({ type: 'wikilink', target: item.title });
+                        if (res && !res.noSelection) {
+                          setActiveFormats(linkPicker.editor.getActiveFormats());
+                          showWikiToast(`已添加链接「${item.title}」`);
+                        }
+                        closeLinkPicker();
+                      }}
+                      className="w-full text-left px-2 py-2 bg-transparent border-0 cursor-pointer hover:bg-black/5 flex items-start gap-2 rounded-lg"
+                    >
+                      <span className="mt-0.5 shrink-0" style={{ color: 'var(--ink-tertiary)' }}>
+                        {item.kind === 'book' ? (
+                          <BookOpen size={15} />
+                        ) : item.kind === 'heading' ? (
+                          <TreeStructure size={15} style={{ color: 'var(--fmt-link)' }} />
+                        ) : (
+                          <FileText size={15} />
+                        )}
+                      </span>
+                      <span className="flex-1 min-w-0">
+                        <span className="block truncate font-medium" style={{ fontSize: '14px', color: 'var(--ink-primary)' }}>
+                          {item.title}
+                        </span>
+                        <span className="block truncate" style={{ fontSize: '13px', color: 'var(--ink-tertiary)' }}>
+                          {item.subtitle}
+                        </span>
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          ) : (
+            <form
+              className="flex flex-col gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const raw = linkUrlInput.trim();
+                if (!raw) {
+                  setLinkUrlError('请输入网页地址');
+                  return;
+                }
+                if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw) && !/^https?:\/\//i.test(raw)) {
+                  setLinkUrlError('仅支持 http 或 https 网页链接');
+                  return;
+                }
+                const normalized = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+                try {
+                  const parsed = new URL(normalized);
+                  if (!parsed.hostname || (!parsed.hostname.includes('.') && parsed.hostname !== 'localhost')) {
+                    setLinkUrlError('请输入有效的网页地址');
+                    return;
+                  }
+                } catch {
+                  setLinkUrlError('请输入有效的网页地址');
+                  return;
+                }
+                const res = linkPicker.editor.applyFormat({ type: 'wikilink', url: normalized });
+                if (res && !res.noSelection) {
+                  setActiveFormats(linkPicker.editor.getActiveFormats());
+                  showWikiToast('已添加网页链接');
+                }
+                closeLinkPicker();
+              }}
+            >
+              <input
+                type="text"
+                inputMode="url"
+                autoFocus
+                value={linkUrlInput}
+                onChange={(e) => {
+                  setLinkUrlInput(e.target.value);
+                  if (linkUrlError) setLinkUrlError('');
+                }}
+                placeholder="https://example.com"
+                className="w-full h-9 px-3 rounded-xl border-0 outline-none"
+                style={{
+                  background: 'var(--bg-subtle)',
+                  color: 'var(--ink-primary)',
+                  fontSize: '13px',
+                }}
+              />
+              {linkUrlError ? (
+                <div style={{ fontSize: '13px', color: 'var(--danger)' }}>{linkUrlError}</div>
+              ) : (
+                <div style={{ fontSize: '13px', color: 'var(--ink-tertiary)' }}>
+                  省略协议时自动补全 https://
+                </div>
+              )}
+              <button
+                type="submit"
+                onMouseDown={(e) => e.preventDefault()}
+                className="w-full h-9 rounded-xl border-0 cursor-pointer font-medium"
+                style={{ background: 'var(--accent)', color: 'var(--accent-ink)', fontSize: '14px' }}
+              >
+                确认添加
+              </button>
+            </form>
+          )}
+        </div>,
+        document.body
+      )}
 
       {wikiToast && (
         <div

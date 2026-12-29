@@ -1,4 +1,4 @@
-import type { OutlineNode } from '../domain/types';
+import type { OutlineNode, RichBlock } from '../domain/types';
 
 export interface StructuredOutlineNode extends OutlineNode {
   /** Original 0-based line index inside structuredNoteMd */
@@ -469,3 +469,123 @@ export function splitMarkdownNoteWithTables(md: string): NoteWithTableChunk[] {
   flushOutline();
   return chunks;
 }
+
+export function spliceMarkdownTableAfterLine(
+  md: string,
+  targetLineIdx: number,
+  mdTable: string
+): string {
+  const lines = md.split(/\r?\n/);
+  if (targetLineIdx < 0 || targetLineIdx >= lines.length) {
+    return md.trimEnd() ? `${md.trimEnd()}\n\n${mdTable}\n` : `${mdTable}\n`;
+  }
+  let insertAt = targetLineIdx + 1;
+  while (insertAt < lines.length && /^注[:：]\s*/.test(lines[insertAt].trim())) {
+    insertAt += 1;
+  }
+  const before = lines.slice(0, insertAt).join('\n').trimEnd();
+  const after = lines.slice(insertAt).join('\n').trimStart();
+  if (!after) {
+    return `${before}\n\n${mdTable}\n`;
+  }
+  return `${before}\n\n${mdTable}\n\n${after}`;
+}
+
+export function insertTableIntoNoteMarkdown(
+  md: string,
+  mdTable: string,
+  chapterId: string,
+  activeEditorId?: string,
+  activeEditorText?: string
+): string {
+  const chunks = splitMarkdownNoteWithTables(md);
+  const hasTables = chunks.some((c) => c.kind === 'table');
+
+  if (!hasTables) {
+    if (activeEditorId) {
+      const prefix = `note-${chapterId}-`;
+      if (activeEditorId.startsWith(prefix)) {
+        const lineIdx = Number(activeEditorId.slice(prefix.length));
+        if (Number.isInteger(lineIdx) && lineIdx >= 0) {
+          return spliceMarkdownTableAfterLine(md, lineIdx, mdTable);
+        }
+      }
+    }
+    const cleanNeedle = activeEditorText?.trim();
+    if (cleanNeedle) {
+      const lines = md.split(/\r?\n/);
+      const matchedIdx = lines.findIndex((l) => stripBulletPrefix(l) === cleanNeedle);
+      if (matchedIdx >= 0) {
+        return spliceMarkdownTableAfterLine(md, matchedIdx, mdTable);
+      }
+    }
+    return md.trimEnd() ? `${md.trimEnd()}\n\n${mdTable}\n` : `${mdTable}\n`;
+  }
+
+  const serializeChunk = (c: NoteWithTableChunk): string => {
+    if (c.kind === 'outline') return c.markdown;
+    const head = `| ${c.headers.join(' | ')} |`;
+    const sep = `| ${c.headers.map(() => '---').join(' | ')} |`;
+    const body = c.rows.map((r) => `| ${r.join(' | ')} |`);
+    return [head, sep, ...body].join('\n');
+  };
+
+  if (activeEditorId) {
+    for (let ci = 0; ci < chunks.length; ci += 1) {
+      const chunk = chunks[ci];
+      if (chunk.kind !== 'outline') continue;
+      const prefix = `note-${chapterId}-c${ci}-`;
+      if (activeEditorId.startsWith(prefix)) {
+        const localLineIdx = Number(activeEditorId.slice(prefix.length));
+        if (Number.isInteger(localLineIdx) && localLineIdx >= 0) {
+          const updated = chunks.map((c, idx) =>
+            idx === ci && c.kind === 'outline'
+              ? { kind: 'outline' as const, markdown: spliceMarkdownTableAfterLine(c.markdown, localLineIdx, mdTable) }
+              : c
+          );
+          return `${updated.map(serializeChunk).join('\n\n').trimEnd()}\n`;
+        }
+      }
+    }
+  }
+
+  const cleanNeedle = activeEditorText?.trim();
+  if (cleanNeedle) {
+    for (let ci = 0; ci < chunks.length; ci += 1) {
+      const chunk = chunks[ci];
+      if (chunk.kind !== 'outline') continue;
+      const lines = chunk.markdown.split(/\r?\n/);
+      const matchedIdx = lines.findIndex((l) => stripBulletPrefix(l) === cleanNeedle);
+      if (matchedIdx >= 0) {
+        const updated = chunks.map((c, idx) =>
+          idx === ci && c.kind === 'outline'
+            ? { kind: 'outline' as const, markdown: spliceMarkdownTableAfterLine(c.markdown, matchedIdx, mdTable) }
+            : c
+        );
+        return `${updated.map(serializeChunk).join('\n\n').trimEnd()}\n`;
+      }
+    }
+  }
+
+  return md.trimEnd() ? `${md.trimEnd()}\n\n${mdTable}\n` : `${mdTable}\n`;
+}
+
+export function insertTableIntoBlocks(
+  blocks: RichBlock[],
+  tableBlock: RichBlock,
+  activeEditorId?: string
+): RichBlock[] {
+  const next = [...blocks];
+  if (activeEditorId) {
+    const idx = next.findIndex(
+      (b) => b.id === activeEditorId || (b.type === 'outline' && findOutlineNode(b.items, activeEditorId) !== null)
+    );
+    if (idx >= 0) {
+      next.splice(idx + 1, 0, tableBlock);
+      return next;
+    }
+  }
+  next.push(tableBlock);
+  return next;
+}
+
