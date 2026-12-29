@@ -30,6 +30,7 @@ export function getFormatWrapper(
     case 'wikilink':
       return { prefix: '[[', suffix: ']]' };
     case 'size':
+      if (action.size === 'base') return { prefix: '', suffix: '' };
       return { prefix: `<span class="fmt-${action.size}">`, suffix: '</span>' };
     case 'color':
       if (action.color === 'default') return { prefix: '', suffix: '' };
@@ -310,7 +311,9 @@ function serializeDomNode(node: Node): string {
     return inner;
   }
   if (tag === 'SPAN') {
-    const fmtClass = Array.from(el.classList).find((c) => c === 'fmt-sm' || c === 'fmt-lg' || c.startsWith('fmt-color-'));
+    const fmtClass = Array.from(el.classList).find(
+      (c) => c === 'fmt-sm' || c === 'fmt-md' || c === 'fmt-lg' || c === 'fmt-xl' || c.startsWith('fmt-color-')
+    );
     if (fmtClass) {
       return `<span class="${fmtClass}">${inner}</span>`;
     }

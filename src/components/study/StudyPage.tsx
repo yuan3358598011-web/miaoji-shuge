@@ -179,7 +179,7 @@ export const StudyPage: React.FC<StudyPageProps> = ({
 
       <section className="space-y-2.5 animate-choreo-item" style={{ animationDelay: '460ms' }}>
         <h2 className="m-0 font-semibold px-1" style={{ fontSize: '17px', color: 'var(--ink-primary)' }}>
-          按书本整书通背
+          按书本复习与通背
         </h2>
 
         {books.length === 0 ? (
@@ -204,39 +204,60 @@ export const StudyPage: React.FC<StudyPageProps> = ({
               boxShadow: 'var(--card-shadow)',
             }}
           >
-            {books.map((book, idx) => (
-              <div
-                key={book.id}
-                className="px-5 py-4 flex items-center justify-between gap-4 animate-choreo-item"
-                style={{
-                  borderTop: idx === 0 ? 'none' : '0.5px solid var(--hairline)',
-                  animationDelay: `${520 + Math.min(idx * 75, 420)}ms`,
-                }}
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <div className="font-serif-editorial font-medium truncate" style={{ fontSize: '16px', color: 'var(--ink-primary)' }}>
-                    {book.title}
-                  </div>
-                  <div className="tabular-nums" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
-                    {book.chapterCount} 章 / {book.highlightCount} 处重点
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => onStartFullBookRecite(book.id)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border-0 cursor-pointer shrink-0"
+            {books.map((book, idx) => {
+              const bookDueCount = dueCards.filter((c) => c.bookId === book.id).length;
+              return (
+                <div
+                  key={book.id}
+                  className="px-4 sm:px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 animate-choreo-item"
                   style={{
-                    background: 'var(--bg-subtle)',
-                    color: 'var(--ink-primary)',
-                    fontSize: '13px',
+                    borderTop: idx === 0 ? 'none' : '0.5px solid var(--hairline)',
+                    animationDelay: `${520 + Math.min(idx * 75, 420)}ms`,
                   }}
                 >
-                  <BookOpen size={16} weight="regular" />
-                  整书通背
-                </button>
-              </div>
-            ))}
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="font-serif-editorial font-medium truncate" style={{ fontSize: '16px', color: 'var(--ink-primary)' }}>
+                      {book.title}
+                    </div>
+                    <div className="tabular-nums" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
+                      {book.chapterCount} 章 / {book.highlightCount} 处重点
+                      {bookDueCount > 0 ? ` / ${bookDueCount} 张待复习` : ''}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+                    {bookDueCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onStartDueReview(book.id)}
+                        className="inline-flex items-center gap-1 px-3 py-2 rounded-full border-0 cursor-pointer shrink-0 font-medium whitespace-nowrap"
+                        style={{
+                          background: 'var(--accent-soft)',
+                          color: 'var(--accent)',
+                          fontSize: '13px',
+                        }}
+                      >
+                        <Cards size={15} weight="regular" />
+                        刷卡
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onStartFullBookRecite(book.id)}
+                      className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-full border-0 cursor-pointer shrink-0 whitespace-nowrap"
+                      style={{
+                        background: 'var(--bg-subtle)',
+                        color: 'var(--ink-primary)',
+                        fontSize: '13px',
+                      }}
+                    >
+                      <BookOpen size={16} weight="regular" />
+                      整书通背
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </section>

@@ -1,5 +1,12 @@
 import React, { useEffect, useRef } from 'react';
-import { isToolbarTapRecent, type InlineFormatAction } from './FormattingToolbar';
+import {
+  DEFAULT_ACTIVE_FORMATS,
+  isToolbarTapRecent,
+  type ActiveFormatState,
+  type HighlightSwatch,
+  type InlineFormatAction,
+  type TextSizeTier,
+} from './FormattingToolbar';
 import { htmlToInlineMarkdown, inlineTokensToHtml } from './RichTextInline';
 
 export interface FormatApplyResult {
@@ -7,6 +14,7 @@ export interface FormatApplyResult {
   selectedCleanText?: string;
   start?: number;
   end?: number;
+  noSelection?: boolean;
 }
 
 export interface RichEditorHandle {
@@ -16,6 +24,7 @@ export interface RichEditorHandle {
   getCleanText: () => string;
   saveSelection: () => void;
   restoreSelection: () => boolean;
+  getActiveFormats: () => ActiveFormatState;
   applyFormat: (action: InlineFormatAction) => FormatApplyResult | null;
   addChild?: () => void;
   indent?: () => void;
@@ -49,16 +58,47 @@ interface RichEditableProps {
   >;
 }
 
+const SIZE_SELECTOR = '.fmt-sm, .fmt-md, .fmt-lg, .fmt-xl';
+const COLOR_SELECTOR = '[class*="fmt-color-"]';
+const HIGHLIGHT_SELECTOR = 'mark, .fmt-hl, .fmt-hl-amber, .fmt-hl-teal, .fmt-hl-crimson, .fmt-hl-slate';
+
+/**
+ * Compute character offset using the exact same TreeWalker(SHOW_TEXT) traversal as restoreCleanCharRange
+ * so offset calculation and selection restoration never diverge across nested spans or empty nodes.
+ */
 function getCleanOffset(root: HTMLElement, targetNode: Node, targetOffset: number): number {
   const pre = document.createRange();
-  pre.selectNodeContents(root);
-  pre.setEnd(targetNode, targetOffset);
-  return pre.toString().length;
+  pre.setStart(root, 0);
+  try {
+    pre.setEnd(targetNode, targetOffset);
+  } catch {
+    return root.textContent?.length ?? 0;
+  }
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let total = 0;
+  let cur: Node | null;
+  while ((cur = walker.nextNode())) {
+    if (cur === targetNode) {
+      total += Math.min(targetOffset, cur.textContent?.length ?? 0);
+      return total;
+    }
+    if (pre.intersectsNode(cur)) {
+      const nodeRange = document.createRange();
+      nodeRange.selectNodeContents(cur);
+      if (nodeRange.compareBoundaryPoints(Range.END_TO_END, pre) <= 0) {
+        total += cur.textContent?.length ?? 0;
+      } else {
+        // Target is an element boundary inside or before this text node
+        return total;
+      }
+    }
+  }
+  return total;
 }
 
 /**
  * Restore a DOM Selection Range covering exact clean-text character offsets [start, end]
- * inside `root` after DOM unwrap/normalize operations.
+ * inside `root` after DOM wrap/unwrap/normalize operations.
  */
 function restoreCleanCharRange(root: HTMLElement, start: number, end: number): Range | null {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -67,23 +107,34 @@ function restoreCleanCharRange(root: HTMLElement, start: number, end: number): R
   let startOff = 0;
   let endNode: Node | null = null;
   let endOff = 0;
+  let lastTextNode: Node | null = null;
 
   let cur: Node | null;
   while ((cur = walker.nextNode())) {
     const len = cur.textContent?.length ?? 0;
+    lastTextNode = cur;
     if (!startNode && pos + len >= start) {
       startNode = cur;
-      startOff = Math.max(0, start - pos);
+      startOff = Math.max(0, Math.min(len, start - pos));
     }
     if (!endNode && pos + len >= end) {
       endNode = cur;
-      endOff = Math.max(0, end - pos);
+      endOff = Math.max(0, Math.min(len, end - pos));
       break;
     }
     pos += len;
   }
 
+  if (!startNode && lastTextNode) {
+    startNode = lastTextNode;
+    startOff = lastTextNode.textContent?.length ?? 0;
+  }
+  if (!endNode && lastTextNode) {
+    endNode = lastTextNode;
+    endOff = lastTextNode.textContent?.length ?? 0;
+  }
   if (!startNode || !endNode) return null;
+
   const range = document.createRange();
   range.setStart(startNode, startOff);
   range.setEnd(endNode, endOff);
@@ -113,6 +164,47 @@ function unwrapElement(el: HTMLElement): void {
     parent.insertBefore(el.firstChild, el);
   }
   parent.removeChild(el);
+}
+
+function stripMatchingDescendants(container: DocumentFragment | HTMLElement, selector: string): boolean {
+  const matches = Array.from(container.querySelectorAll(selector)) as HTMLElement[];
+  for (let i = matches.length - 1; i >= 0; i--) {
+    unwrapElement(matches[i]);
+  }
+  return matches.length > 0;
+}
+
+const EMPTY_FORMAT_SELECTOR = 'span, mark, strong, b, em, i, u, s, del, strike, code';
+
+/**
+ * Iteratively remove empty inline format wrappers (e.g. `<span class="fmt-xl"></span>`,
+ * `<mark class="fmt-hl"><strong></strong></mark>`) left behind by range extraction or tier switches.
+ * Preserves elements containing `<br>` line breaks.
+ */
+export function pruneEmptyFormatTags(root: HTMLElement): void {
+  let removed = true;
+  while (removed) {
+    removed = false;
+    const candidates = Array.from(root.querySelectorAll(EMPTY_FORMAT_SELECTOR)) as HTMLElement[];
+    for (let i = candidates.length - 1; i >= 0; i--) {
+      const el = candidates[i];
+      if ((el.textContent ?? '') === '' && !el.querySelector('br')) {
+        el.parentNode?.removeChild(el);
+        removed = true;
+      }
+    }
+  }
+}
+
+function getIntersectingElements(root: HTMLElement, range: Range, selector: string): HTMLElement[] {
+  const all = Array.from(root.querySelectorAll(selector)) as HTMLElement[];
+  return all.filter((el) => {
+    try {
+      return range.intersectsNode(el);
+    } catch {
+      return false;
+    }
+  });
 }
 
 function createWrapperForAction(
@@ -164,6 +256,7 @@ function createWrapperForAction(
       return { el, selector: '.fmt-wikilink' };
     }
     case 'size': {
+      if (action.size === 'base') return null;
       const el = document.createElement('span');
       el.className = `fmt-${action.size}`;
       return { el, selector: `.fmt-${action.size}` };
@@ -177,11 +270,58 @@ function createWrapperForAction(
   }
 }
 
+function inspectActiveFormats(
+  root: HTMLElement,
+  range: Range | null,
+  hasStructuralActions: boolean
+): ActiveFormatState {
+  if (!range || !root.contains(range.commonAncestorContainer)) {
+    return { ...DEFAULT_ACTIVE_FORMATS, hasStructuralActions };
+  }
+  const anchor = range.startContainer;
+  const hasSelection = !range.collapsed;
+
+  const has = (sel: string) =>
+    Boolean(findMatchingAncestor(anchor, root, sel)) ||
+    (hasSelection && getIntersectingElements(root, range, sel).length > 0);
+
+  let size: TextSizeTier = 'base';
+  if (has('.fmt-xl')) size = 'xl';
+  else if (has('.fmt-lg')) size = 'lg';
+  else if (has('.fmt-md')) size = 'md';
+  else if (has('.fmt-sm')) size = 'sm';
+
+  let color: ActiveFormatState['color'] = 'default';
+  if (has('.fmt-color-teal')) color = 'teal';
+  else if (has('.fmt-color-crimson')) color = 'crimson';
+  else if (has('.fmt-color-amber')) color = 'amber';
+
+  let highlight: HighlightSwatch | null = null;
+  if (has('.fmt-hl-teal')) highlight = 'teal';
+  else if (has('.fmt-hl-crimson')) highlight = 'crimson';
+  else if (has('.fmt-hl-slate')) highlight = 'slate';
+  else if (has('mark, .fmt-hl, .fmt-hl-amber')) highlight = 'amber';
+
+  return {
+    bold: has('strong, b, .fmt-b'),
+    italic: has('em, i, .fmt-i'),
+    underline: has('u, .fmt-u'),
+    strike: has('s, del, strike, .fmt-s'),
+    code: has('code, .fmt-code'),
+    wikilink: has('.fmt-wikilink'),
+    size,
+    color,
+    highlight,
+    hasSelection,
+    hasStructuralActions,
+  };
+}
+
 /**
  * True WYSIWYG inline rich text editor (contentEditable) with:
  * - Zero visible Markdown markers while editing
- * - Exact selection preservation across both wrap AND unwrap (never inserts junk placeholder text)
- * - 4-color highlight parity with AI/import/rule
+ * - Exact selection preservation across wrap, unwrap, cross-span, and parent re-renders
+ * - 5 discrete non-compounding size tiers & 4-color highlight parity
  * - IME-safe composition guards & 450ms debounced commits
  * - Tablet-proof focus stability during toolbar taps
  */
@@ -232,9 +372,11 @@ export const RichEditable: React.FC<RichEditableProps> = ({
     const el = elRef.current;
     if (!el || !el.isConnected) return false;
     try {
-      el.focus({ preventScroll: true });
-      // Prefer exact clean-text offsets so unwrap/normalize never drops selection
-      if (savedOffsetsRef.current && savedOffsetsRef.current.end > savedOffsetsRef.current.start) {
+      if (document.activeElement !== el) {
+        el.focus({ preventScroll: true });
+      }
+      // Prefer exact clean-text offsets so unwrap/normalize/re-render never drops selection
+      if (savedOffsetsRef.current && savedOffsetsRef.current.end >= savedOffsetsRef.current.start) {
         const restored = restoreCleanCharRange(el, savedOffsetsRef.current.start, savedOffsetsRef.current.end);
         if (restored) {
           savedRangeRef.current = restored.cloneRange();
@@ -242,7 +384,7 @@ export const RichEditable: React.FC<RichEditableProps> = ({
         }
       }
       const range = savedRangeRef.current;
-      if (!range) return false;
+      if (!range || !el.contains(range.commonAncestorContainer)) return false;
       const sel = window.getSelection();
       if (!sel) return false;
       sel.removeAllRanges();
@@ -251,6 +393,28 @@ export const RichEditable: React.FC<RichEditableProps> = ({
     } catch {
       return false;
     }
+  };
+
+  const keepSelectionAlive = (start: number, end: number) => {
+    const root = elRef.current;
+    if (!root) return;
+    savedOffsetsRef.current = { start, end };
+    const restored = restoreCleanCharRange(root, start, end);
+    if (restored) {
+      savedRangeRef.current = restored.cloneRange();
+    }
+    // Reinforce after React finishes flushing any parent state update from commitNow()
+    requestAnimationFrame(() => {
+      const live = elRef.current;
+      if (!live || !live.isConnected) return;
+      if (document.activeElement !== live) {
+        live.focus({ preventScroll: true });
+      }
+      const again = restoreCleanCharRange(live, start, end);
+      if (again) {
+        savedRangeRef.current = again.cloneRange();
+      }
+    });
   };
 
   const commitNow = (): string => {
@@ -277,6 +441,8 @@ export const RichEditable: React.FC<RichEditableProps> = ({
     }, 450);
   };
 
+  const hasStructural = () => Boolean(actionsRef.current?.addChild);
+
   const createHandle = (el: HTMLElement): RichEditorHandle => ({
     id,
     element: el,
@@ -284,15 +450,30 @@ export const RichEditable: React.FC<RichEditableProps> = ({
     getCleanText: () => elRef.current?.textContent ?? '',
     saveSelection,
     restoreSelection,
+    getActiveFormats: () => {
+      const root = elRef.current;
+      if (!root || !root.isConnected) {
+        return { ...DEFAULT_ACTIVE_FORMATS, hasStructuralActions: hasStructural() };
+      }
+      const sel = window.getSelection();
+      let liveRange: Range | null = null;
+      if (sel && sel.rangeCount > 0) {
+        const r = sel.getRangeAt(0);
+        if (root.contains(r.commonAncestorContainer)) liveRange = r;
+      }
+      return inspectActiveFormats(root, liveRange ?? savedRangeRef.current, hasStructural());
+    },
     applyFormat: (action) => {
       const root = elRef.current;
       if (!root || !root.isConnected) return null;
 
       restoreSelection();
       const sel = window.getSelection();
-      if (!sel || sel.rangeCount === 0) return null;
+      if (!sel || sel.rangeCount === 0) return { nextMarkdown: lastSerializedRef.current, noSelection: true };
       const range = sel.getRangeAt(0);
-      if (!root.contains(range.commonAncestorContainer)) return null;
+      if (!root.contains(range.commonAncestorContainer)) {
+        return { nextMarkdown: lastSerializedRef.current, noSelection: true };
+      }
 
       const cleanStart = getCleanOffset(root, range.startContainer, range.startOffset);
       const cleanEnd = getCleanOffset(root, range.endContainer, range.endOffset);
@@ -301,16 +482,15 @@ export const RichEditable: React.FC<RichEditableProps> = ({
       if (action.type === 'clearFormat') {
         if (!hasSelection) {
           root.textContent = root.textContent ?? '';
+          pruneEmptyFormatTags(root);
+          root.normalize();
         } else {
           const frag = range.extractContents();
           const textNode = document.createTextNode(frag.textContent ?? '');
           range.insertNode(textNode);
+          pruneEmptyFormatTags(root);
           root.normalize();
-          const restored = restoreCleanCharRange(root, cleanStart, cleanEnd);
-          if (restored) {
-            savedRangeRef.current = restored.cloneRange();
-            savedOffsetsRef.current = { start: cleanStart, end: cleanEnd };
-          }
+          keepSelectionAlive(cleanStart, cleanEnd);
         }
         const md = commitNow();
         return { nextMarkdown: md };
@@ -323,12 +503,9 @@ export const RichEditable: React.FC<RichEditableProps> = ({
         tagSpan.textContent = tagText;
         range.deleteContents();
         range.insertNode(tagSpan);
+        pruneEmptyFormatTags(root);
         root.normalize();
-        const restored = restoreCleanCharRange(root, cleanStart, cleanStart + tagText.length);
-        if (restored) {
-          savedRangeRef.current = restored.cloneRange();
-          savedOffsetsRef.current = { start: cleanStart, end: cleanStart + tagText.length };
-        }
+        keepSelectionAlive(cleanStart, cleanStart + tagText.length);
         const md = commitNow();
         return { nextMarkdown: md };
       }
@@ -347,56 +524,148 @@ export const RichEditable: React.FC<RichEditableProps> = ({
         return null;
       }
 
-      // Remove color when clicking default dot while preserving selection
-      if (action.type === 'color' && action.color === 'default') {
-        const colorAncestor = findMatchingAncestor(range.commonAncestorContainer, root, '[class*="fmt-color-"]');
-        if (colorAncestor) {
-          unwrapElement(colorAncestor);
-          root.normalize();
-          if (hasSelection) {
-            const restored = restoreCleanCharRange(root, cleanStart, cleanEnd);
-            if (restored) {
-              savedRangeRef.current = restored.cloneRange();
-              savedOffsetsRef.current = { start: cleanStart, end: cleanEnd };
-            }
-          }
-          const md = commitNow();
-          return { nextMarkdown: md };
-        }
-        return null;
+      // Never insert junk placeholder text when nothing is selected; signal caller to show a calm toast
+      if (!hasSelection) {
+        return { nextMarkdown: lastSerializedRef.current, noSelection: true };
       }
 
-      // NEVER insert junk placeholder text like "重点文字" when nothing is selected!
-      if (!hasSelection) {
-        return null;
+      // Reset to default text color (works both inside a single span AND across multiple spans)
+      if (action.type === 'color' && action.color === 'default') {
+        const ancestor = findMatchingAncestor(range.commonAncestorContainer, root, COLOR_SELECTOR);
+        if (ancestor) {
+          unwrapElement(ancestor);
+        } else {
+          const frag = range.extractContents();
+          stripMatchingDescendants(frag, COLOR_SELECTOR);
+          range.insertNode(frag);
+        }
+        pruneEmptyFormatTags(root);
+        root.normalize();
+        keepSelectionAlive(cleanStart, cleanEnd);
+        const md = commitNow();
+        return { nextMarkdown: md };
+      }
+
+      // Reset to standard 'base' size tier (removes any sm/md/lg/xl ancestor or inner spans)
+      if (action.type === 'size' && action.size === 'base') {
+        let ancestor = findMatchingAncestor(range.commonAncestorContainer, root, SIZE_SELECTOR);
+        while (ancestor) {
+          unwrapElement(ancestor);
+          ancestor = findMatchingAncestor(range.commonAncestorContainer, root, SIZE_SELECTOR);
+        }
+        const refreshed = restoreCleanCharRange(root, cleanStart, cleanEnd);
+        if (refreshed) {
+          const frag = refreshed.extractContents();
+          stripMatchingDescendants(frag, SIZE_SELECTOR);
+          refreshed.insertNode(frag);
+        }
+        pruneEmptyFormatTags(root);
+        root.normalize();
+        keepSelectionAlive(cleanStart, cleanEnd);
+        const md = commitNow();
+        return { nextMarkdown: md };
       }
 
       const spec = createWrapperForAction(action);
       if (!spec) return null;
 
-      // Toggle OFF if already wrapped in matching tag, AND restore exact [cleanStart, cleanEnd] selection!
-      const existingAncestor = findMatchingAncestor(range.commonAncestorContainer, root, spec.selector);
-      if (existingAncestor) {
-        unwrapElement(existingAncestor);
-        root.normalize();
-        const restored = restoreCleanCharRange(root, cleanStart, cleanEnd);
-        if (restored) {
-          savedRangeRef.current = restored.cloneRange();
-          savedOffsetsRef.current = { start: cleanStart, end: cleanEnd };
+      // For discrete 5-tier size: ALWAYS strip any existing size wrapper first so sizes never compound
+      if (action.type === 'size') {
+        const sameAncestor = findMatchingAncestor(range.commonAncestorContainer, root, spec.selector);
+        let anySizeAncestor = findMatchingAncestor(range.commonAncestorContainer, root, SIZE_SELECTOR);
+        while (anySizeAncestor) {
+          unwrapElement(anySizeAncestor);
+          anySizeAncestor = findMatchingAncestor(range.commonAncestorContainer, root, SIZE_SELECTOR);
         }
+        pruneEmptyFormatTags(root);
+        root.normalize();
+        const refreshed = restoreCleanCharRange(root, cleanStart, cleanEnd);
+        if (!refreshed) return null;
+
+        // If user clicked the already-active size tier, toggle back to 'base' cleanly
+        if (sameAncestor) {
+          keepSelectionAlive(cleanStart, cleanEnd);
+          const md = commitNow();
+          return { nextMarkdown: md };
+        }
+
+        const contents = refreshed.extractContents();
+        stripMatchingDescendants(contents, SIZE_SELECTOR);
+        const wrapper = spec.el;
+        wrapper.appendChild(contents);
+        refreshed.insertNode(wrapper);
+        pruneEmptyFormatTags(root);
+        root.normalize();
+        keepSelectionAlive(cleanStart, cleanEnd);
         const md = commitNow();
         return { nextMarkdown: md };
       }
 
+      // For color switching: strip any existing color wrapper first
+      if (action.type === 'color') {
+        const sameAncestor = findMatchingAncestor(range.commonAncestorContainer, root, spec.selector);
+        let anyColorAncestor = findMatchingAncestor(range.commonAncestorContainer, root, COLOR_SELECTOR);
+        while (anyColorAncestor) {
+          unwrapElement(anyColorAncestor);
+          anyColorAncestor = findMatchingAncestor(range.commonAncestorContainer, root, COLOR_SELECTOR);
+        }
+        pruneEmptyFormatTags(root);
+        root.normalize();
+        const refreshed = restoreCleanCharRange(root, cleanStart, cleanEnd);
+        if (!refreshed) return null;
+
+        if (sameAncestor) {
+          keepSelectionAlive(cleanStart, cleanEnd);
+          const md = commitNow();
+          return { nextMarkdown: md };
+        }
+
+        const contents = refreshed.extractContents();
+        stripMatchingDescendants(contents, COLOR_SELECTOR);
+        const wrapper = spec.el;
+        wrapper.appendChild(contents);
+        refreshed.insertNode(wrapper);
+        pruneEmptyFormatTags(root);
+        root.normalize();
+        keepSelectionAlive(cleanStart, cleanEnd);
+        const md = commitNow();
+        return { nextMarkdown: md };
+      }
+
+      // Toggle OFF if already wrapped in matching ancestor OR fully covered by matching spans
+      const existingAncestor = findMatchingAncestor(range.commonAncestorContainer, root, spec.selector);
+      if (existingAncestor) {
+        unwrapElement(existingAncestor);
+        pruneEmptyFormatTags(root);
+        root.normalize();
+        keepSelectionAlive(cleanStart, cleanEnd);
+        const md = commitNow();
+        return { nextMarkdown: md };
+      }
+
+      // Cross-span toggle: if the selection contains matching inner spans covering all selected text, unwrap them
+      const intersecting = getIntersectingElements(root, range, spec.selector);
+      if (intersecting.length > 0) {
+        const selectedClean = range.toString();
+        const coveredLen = intersecting.reduce((acc, node) => acc + (node.textContent?.length ?? 0), 0);
+        if (coveredLen >= selectedClean.trim().length && selectedClean.trim().length > 0) {
+          const frag = range.extractContents();
+          stripMatchingDescendants(frag, spec.selector);
+          range.insertNode(frag);
+          pruneEmptyFormatTags(root);
+          root.normalize();
+          keepSelectionAlive(cleanStart, cleanEnd);
+          const md = commitNow();
+          return { nextMarkdown: md };
+        }
+      }
+
       // If switching highlight color, unwrap any other highlight color first so marks stay clean
       if (action.type === 'highlight') {
-        const otherHl = findMatchingAncestor(
-          range.commonAncestorContainer,
-          root,
-          'mark, .fmt-hl, .fmt-hl-amber, .fmt-hl-teal, .fmt-hl-crimson, .fmt-hl-slate'
-        );
+        const otherHl = findMatchingAncestor(range.commonAncestorContainer, root, HIGHLIGHT_SELECTOR);
         if (otherHl) {
           unwrapElement(otherHl);
+          pruneEmptyFormatTags(root);
           root.normalize();
           const refreshed = restoreCleanCharRange(root, cleanStart, cleanEnd);
           if (refreshed) {
@@ -408,20 +677,18 @@ export const RichEditable: React.FC<RichEditableProps> = ({
 
       const selectedCleanText = range.toString();
       const contents = range.extractContents();
+      // Prevent accidental duplicate nesting of the same format tag
+      stripMatchingDescendants(contents, action.type === 'highlight' ? HIGHLIGHT_SELECTOR : spec.selector);
       const wrapper = spec.el;
       wrapper.appendChild(contents);
       if (action.type === 'wikilink') {
         wrapper.setAttribute('data-wiki', wrapper.textContent?.trim() ?? '');
       }
       range.insertNode(wrapper);
+      pruneEmptyFormatTags(root);
       root.normalize();
 
-      // Keep the EXACT same characters selected so user can chain bold + highlight + underline!
-      const restored = restoreCleanCharRange(root, cleanStart, cleanEnd);
-      if (restored) {
-        savedRangeRef.current = restored.cloneRange();
-        savedOffsetsRef.current = { start: cleanStart, end: cleanEnd };
-      }
+      keepSelectionAlive(cleanStart, cleanEnd);
 
       const md = commitNow();
       return {
@@ -455,14 +722,19 @@ export const RichEditable: React.FC<RichEditableProps> = ({
     }
   }, [value, id]);
 
-  // Register handle & listen to selectionchange so tablet selections are always remembered
+  // Register handle & listen to selectionchange so tablet/desktop selections are always remembered
   useEffect(() => {
     const el = elRef.current;
     if (!el || !editable) return;
 
     const handle = createHandle(el);
     const onSelChange = () => {
-      if (document.activeElement === el) saveSelection();
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0) return;
+      const range = sel.getRangeAt(0);
+      if (el.contains(range.commonAncestorContainer)) {
+        saveSelection();
+      }
     };
     document.addEventListener('selectionchange', onSelChange);
 

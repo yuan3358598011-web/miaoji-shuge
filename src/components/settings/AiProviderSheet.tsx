@@ -133,7 +133,7 @@ export const AiProviderSheet: React.FC<AiProviderSheetProps> = ({
     <BottomSheet
       open={open}
       onClose={onClose}
-      title={guided ? '配置 AI 模型向导' : 'AI 模型引擎与钱包护栏'}
+      title={guided ? '配置 AI 助手向导' : 'AI 模型与预算管理'}
       detent="full"
     >
       {guided && (
@@ -141,7 +141,7 @@ export const AiProviderSheet: React.FC<AiProviderSheetProps> = ({
           className="flex items-center justify-between gap-2 pb-4 mb-5"
           style={{ borderBottom: '0.5px solid var(--hairline)' }}
         >
-          {(['选服务商', '填 Key', '测连通', '保存返回'] as const).map((label, idx) => {
+          {(['选服务商', '填密钥', '测连通', '保存返回'] as const).map((label, idx) => {
             const stepNum = idx + 1;
             const done = stepNum < wizardStep;
             const active = stepNum === wizardStep;
@@ -193,7 +193,7 @@ export const AiProviderSheet: React.FC<AiProviderSheetProps> = ({
             </div>
           </div>
           <div>
-            <div style={{ fontSize: '13px', color: 'var(--ink-tertiary)' }}>KV-Cache 命中</div>
+            <div style={{ fontSize: '13px', color: 'var(--ink-tertiary)' }}>省流缓存命中</div>
             <div className="font-semibold tabular-nums mt-0.5" style={{ fontSize: '18px' }}>
               {hitRatePct}%
             </div>
@@ -244,7 +244,7 @@ export const AiProviderSheet: React.FC<AiProviderSheetProps> = ({
           <div className="rounded-2xl overflow-hidden" style={{ background: 'var(--bg-canvas)' }}>
             <div className="px-4 py-3" style={{ borderBottom: '0.5px solid var(--hairline)' }}>
               <label className="block mb-1" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
-                接口地址 (Base URL)
+                服务地址
               </label>
               <input
                 type="url"
@@ -258,13 +258,13 @@ export const AiProviderSheet: React.FC<AiProviderSheetProps> = ({
 
             <div className="px-4 py-3" style={{ borderBottom: '0.5px solid var(--hairline)' }}>
               <label className="block mb-1" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
-                API Key
+                访问密钥 (API Key)
               </label>
               <input
                 type="password"
                 value={draft.apiKey}
                 onChange={(e) => setDraft({ ...draft, apiKey: e.target.value })}
-                placeholder={draft.id === 'ollama' ? '本地 Ollama 可留空' : 'sk-...'}
+                placeholder={draft.id === 'ollama' ? '本机模型可留空' : 'sk-...'}
                 className="w-full bg-transparent border-0 outline-none p-0"
                 style={{ fontSize: '15px', color: 'var(--ink-primary)' }}
               />
@@ -273,7 +273,7 @@ export const AiProviderSheet: React.FC<AiProviderSheetProps> = ({
             <div className="px-4 py-3" style={{ borderBottom: '0.5px solid var(--hairline)' }}>
               <div className="flex items-center justify-between gap-2 mb-1">
                 <label style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
-                  模型名称 (Model)
+                  模型名称
                 </label>
                 <button
                   type="button"
@@ -283,7 +283,7 @@ export const AiProviderSheet: React.FC<AiProviderSheetProps> = ({
                   style={{ fontSize: '13px', color: 'var(--accent)' }}
                 >
                   <ArrowsClockwise size={15} weight="regular" />
-                  <span>{fetchingModels ? '拉取中...' : '拉取 /models'}</span>
+                  <span>{fetchingModels ? '获取中...' : '获取可用模型'}</span>
                 </button>
               </div>
               <input
@@ -316,13 +316,13 @@ export const AiProviderSheet: React.FC<AiProviderSheetProps> = ({
 
             <div className="px-4 py-3">
               <label className="block mb-1" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
-                浏览器跨域代理 URL（可选）
+                网络中转地址（可选，仅访问受限时填写）
               </label>
               <input
                 type="url"
                 value={draft.corsProxyUrl ?? ''}
                 onChange={(e) => setDraft({ ...draft, corsProxyUrl: e.target.value })}
-                placeholder="https://your-cors-proxy.example.com"
+                placeholder="https://your-proxy.example.com"
                 className="w-full bg-transparent border-0 outline-none p-0"
                 style={{ fontSize: '15px', color: 'var(--ink-primary)' }}
               />
@@ -333,7 +333,7 @@ export const AiProviderSheet: React.FC<AiProviderSheetProps> = ({
           <div className="rounded-2xl overflow-hidden" style={{ background: 'var(--bg-canvas)' }}>
             <div className="px-4 py-3" style={{ borderBottom: '0.5px solid var(--hairline)' }}>
               <label className="block mb-1" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
-                单次任务 Token 上限（硬熔断）
+                单次整理字数额度上限（防超额）
               </label>
               <input
                 type="number"
@@ -350,7 +350,7 @@ export const AiProviderSheet: React.FC<AiProviderSheetProps> = ({
 
             <div className="px-4 py-3">
               <label className="block mb-1" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
-                每日 Token 总预算（硬熔断）
+                每日用量总预算（防超额）
               </label>
               <input
                 type="number"

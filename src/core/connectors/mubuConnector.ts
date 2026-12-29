@@ -164,12 +164,27 @@ export function parseMubuOpml(
     };
   }
 
+  const decodeMubuImagesCount = (el: Element): number => {
+    const raw = el.getAttribute('_mubu_images') ?? '';
+    if (!raw) return 0;
+    try {
+      const decoded = safeDecodeURIComponent(raw);
+      const parsed = JSON.parse(decoded);
+      return Array.isArray(parsed) ? parsed.length : 0;
+    } catch {
+      return 0;
+    }
+  };
+
   const buildNode = (el: Element, chapterId: string, mdLines: string[], depth: number): OutlineNode => {
     const nodeId = uid('on');
     const rawText = (el.getAttribute('text') ?? '').trim();
     const rawMubuText = el.getAttribute('_mubu_text') ?? '';
     const { text, spans } = parseMubuRichFragment(rawMubuText, rawText);
-    const note = decodeMubuNote(el);
+    const baseNote = decodeMubuNote(el);
+    const imgCount = decodeMubuImagesCount(el);
+    const imgHint = imgCount > 0 ? `[幕布图片 ${imgCount} 张：OPML 未内嵌原图，建议改用幕布 HTML 导出]` : '';
+    const note = [baseNote, imgHint].filter(Boolean).join('\n');
 
     for (const sp of spans) {
       highlights.push({

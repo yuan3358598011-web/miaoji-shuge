@@ -216,10 +216,41 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
     const delta = dragX;
     pointerStartRef.current = null;
     if (Math.abs(delta) > 90 && currentCard) {
+      if (!flipped) {
+        setFlipped(true);
+        setDragX(0);
+        return;
+      }
       handleRate(delta > 0 ? 3 : 1);
       return;
     }
     setDragX(0);
+  };
+
+  const renderCardTextWithNowrapCloze = (raw: string, keyPrefix: string): React.ReactNode => {
+    const cleaned = stripSentenceIdsFromNote(raw);
+    const parts = cleaned.split(/(【\s*_{2,}\s*】)/g);
+    if (parts.length === 1) {
+      return renderRichInlineTokens(cleaned, keyPrefix);
+    }
+    return parts.map((part, idx) =>
+      /^【\s*_{2,}\s*】$/.test(part) ? (
+        <span
+          key={`${keyPrefix}-clz-${idx}`}
+          className="inline-block whitespace-nowrap px-1.5 mx-0.5 rounded-md font-medium"
+          style={{
+            background: 'var(--accent-soft)',
+            color: 'var(--accent)',
+          }}
+        >
+          【 ____ 】
+        </span>
+      ) : (
+        <React.Fragment key={`${keyPrefix}-seg-${idx}`}>
+          {renderRichInlineTokens(part, `${keyPrefix}-s-${idx}`)}
+        </React.Fragment>
+      )
+    );
   };
 
   const previews = useMemo(
@@ -331,11 +362,11 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
                     className="font-serif-editorial text-center leading-relaxed overflow-y-auto my-auto whitespace-pre-line"
                     style={{ fontSize: '20px', color: 'var(--ink-primary)' }}
                   >
-                    {renderRichInlineTokens(stripSentenceIdsFromNote(currentCard.front), `fc-f-${currentCard.id}`)}
+                    {renderCardTextWithNowrapCloze(currentCard.front, `fc-f-${currentCard.id}`)}
                   </div>
                   <span className="text-center" style={{ fontSize: '13px', color: 'var(--ink-tertiary)' }}>
-                    <span className="sm:hidden">点击翻面，或左右滑动快速评分</span>
-                    <span className="hidden sm:inline">按空格或点击翻面，翻面后按 Enter 记住</span>
+                    <span className="sm:hidden">先尝试回忆，再点击下方显示答案</span>
+                    <span className="hidden sm:inline">按空格或点击卡片翻面查看答案</span>
                   </span>
                 </div>
 
@@ -349,7 +380,7 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
                   }}
                 >
                   <span style={{ fontSize: '13px', color: 'var(--accent)' }}>
-                    背面答案（整理笔记模板）
+                    背面答案
                   </span>
                   <div className="my-auto overflow-y-auto space-y-3">
                     <div
@@ -368,7 +399,7 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
                     )}
                   </div>
                   <span className="text-center" style={{ fontSize: '13px', color: 'var(--ink-tertiary)' }}>
-                    <span className="sm:hidden">选择下方记忆掌握度</span>
+                    <span className="sm:hidden">选择下方掌握程度</span>
                     <span className="hidden sm:inline">按 1 至 4、A/S/D/F 或方向键评分，Enter 默认记住</span>
                   </span>
                 </div>
@@ -378,60 +409,78 @@ export const FlashcardSession: React.FC<FlashcardSessionProps> = ({
         )}
       </main>
 
-      {/* Bottom 4 FSRS rating buttons */}
+      {/* Footer: '显示答案' on front face to prevent blind ratings; 4 FSRS rating buttons after flip */}
       {!isDone && (
         <footer className="px-5 pb-4 max-w-lg w-full mx-auto">
-          <div className="grid grid-cols-4 gap-2.5">
-            {previews.map((p) => {
-              const isDanger = p.rating === 1;
-              const isGood = p.rating === 3;
-              const isKeyPressed = pressedRating === p.rating;
-              return (
-                <button
-                  key={p.rating}
-                  type="button"
-                  onClick={() => handleRate(p.rating)}
-                  className="py-3 px-2 rounded-2xl border-0 cursor-pointer flex flex-col items-center gap-0.5 active:opacity-85"
-                  style={{
-                    background: isGood
-                      ? 'var(--accent)'
-                      : isDanger
-                        ? 'var(--danger-soft)'
-                        : 'var(--bg-surface)',
-                    color: isGood
-                      ? 'var(--accent-ink)'
-                      : isDanger
-                        ? 'var(--danger)'
-                        : 'var(--ink-primary)',
-                    border: isGood ? 'none' : '0.5px solid var(--hairline)',
-                    transform: isKeyPressed ? 'scale(0.94)' : 'scale(1)',
-                  }}
-                >
-                  <span className="font-medium" style={{ fontSize: '15px' }}>
-                    {p.label}
-                  </span>
-                  <span
-                    className="tabular-nums"
+          {!flipped ? (
+            <button
+              type="button"
+              onClick={() => {
+                timerRef.current?.recordInteraction();
+                setFlipped(true);
+              }}
+              className="w-full h-12 rounded-2xl border-0 cursor-pointer font-medium active:opacity-85"
+              style={{
+                background: 'var(--accent)',
+                color: 'var(--accent-ink)',
+                fontSize: '16px',
+              }}
+            >
+              显示答案
+            </button>
+          ) : (
+            <div className="grid grid-cols-4 gap-2.5 animate-pop-in">
+              {previews.map((p) => {
+                const isDanger = p.rating === 1;
+                const isGood = p.rating === 3;
+                const isKeyPressed = pressedRating === p.rating;
+                return (
+                  <button
+                    key={p.rating}
+                    type="button"
+                    onClick={() => handleRate(p.rating)}
+                    className="py-3 px-2 rounded-2xl border-0 cursor-pointer flex flex-col items-center gap-0.5 active:opacity-85"
                     style={{
-                      fontSize: '13px',
-                      opacity: isGood ? 0.9 : 0.72,
+                      background: isGood
+                        ? 'var(--accent)'
+                        : isDanger
+                          ? 'var(--danger-soft)'
+                          : 'var(--bg-surface)',
+                      color: isGood
+                        ? 'var(--accent-ink)'
+                        : isDanger
+                          ? 'var(--danger)'
+                          : 'var(--ink-primary)',
+                      border: isGood ? 'none' : '0.5px solid var(--hairline)',
+                      transform: isKeyPressed ? 'scale(0.94)' : 'scale(1)',
                     }}
                   >
-                    {p.intervalLabel}
-                  </span>
-                  <span
-                    className="hidden sm:inline tabular-nums mt-0.5"
-                    style={{
-                      fontSize: '13px',
-                      opacity: isGood ? 0.65 : 0.48,
-                    }}
-                  >
-                    {RATING_KEY_HINTS[p.rating]}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                    <span className="font-medium" style={{ fontSize: '15px' }}>
+                      {p.label}
+                    </span>
+                    <span
+                      className="tabular-nums"
+                      style={{
+                        fontSize: '13px',
+                        opacity: isGood ? 0.9 : 0.72,
+                      }}
+                    >
+                      {p.intervalLabel}
+                    </span>
+                    <span
+                      className="hidden sm:inline tabular-nums mt-0.5"
+                      style={{
+                        fontSize: '13px',
+                        opacity: isGood ? 0.65 : 0.48,
+                      }}
+                    >
+                      {RATING_KEY_HINTS[p.rating]}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </footer>
       )}
     </div>

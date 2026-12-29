@@ -264,7 +264,7 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
 
     return (
       <div key={node.id} className="select-text">
-        <div className="group flex items-start gap-1.5 py-1 rounded-md">
+        <div className="group flex items-start gap-1.5 py-1 rounded-md min-w-0 max-w-full">
           {hasChildren ? (
             <button
               type="button"
@@ -455,8 +455,19 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
             <div className="outline-children-inner">
               {!isCollapsed && (
                 <div
-                  className="ml-[9px] pl-3.5"
-                  style={{ borderLeft: '1px solid var(--hairline)' }}
+                  className={
+                    depth < 4
+                      ? 'ml-[6px] pl-2.5 sm:ml-[9px] sm:pl-3.5'
+                      : depth < 7
+                        ? 'ml-0 pl-1.5 sm:ml-[9px] sm:pl-3.5'
+                        : 'ml-0 pl-1.5'
+                  }
+                  style={{
+                    borderLeft:
+                      depth < 4
+                        ? '1px solid var(--hairline)'
+                        : '1px dashed var(--hairline)',
+                  }}
                 >
                   {node.children.map((child) => renderNode(child, depth + 1))}
                 </div>

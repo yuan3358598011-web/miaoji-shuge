@@ -98,7 +98,7 @@ export const SettingsRow: React.FC<SettingsRowProps> = ({
         </div>
       </div>
 
-      <div className="flex items-center justify-end gap-2 shrink-0 min-w-0 max-w-[62%]">
+      <div className="flex items-center justify-end gap-2 shrink-0 min-w-0 max-w-[42%] sm:max-w-[48%]">
         {value && (
           <span
             className="tabular-nums truncate"

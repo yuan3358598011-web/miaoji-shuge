@@ -40,7 +40,7 @@ export const LiquidGlassNav: React.FC<LiquidGlassNavProps> = ({
   return (
     <div
       aria-hidden={hidden}
-      className={`fixed inset-x-0 bottom-0 z-40 flex items-center justify-center gap-3 px-4 pb-safe pointer-events-none ${
+      className={`fixed inset-x-0 bottom-0 z-40 flex items-center justify-center gap-2.5 sm:gap-3 px-3 sm:px-4 pb-safe pointer-events-none ${
         hidden ? 'translate-y-28 opacity-0' : 'translate-y-0 opacity-100'
       }`}
       style={{
@@ -61,7 +61,7 @@ export const LiquidGlassNav: React.FC<LiquidGlassNavProps> = ({
       {/* Main 3-tab Liquid Glass capsule */}
       <nav
         aria-label="主导航"
-        className="liquid-glass pointer-events-auto relative flex items-center h-14 p-1.5 rounded-full"
+        className="liquid-glass pointer-events-auto relative flex items-center h-14 p-1.5 rounded-full shrink-0"
         style={{ width: '258px' }}
       >
         {/* Sliding inner translucent droplet */}
@@ -99,7 +99,7 @@ export const LiquidGlassNav: React.FC<LiquidGlassNavProps> = ({
                 }}
               />
               <span
-                className="leading-none mt-0.5"
+                className="leading-none mt-0.5 whitespace-nowrap"
                 style={{ fontSize: '13px', fontWeight: isActive ? 600 : 400 }}
               >
                 {label}
@@ -109,19 +109,34 @@ export const LiquidGlassNav: React.FC<LiquidGlassNavProps> = ({
         })}
       </nav>
 
-      {/* Detached circular Liquid Glass Action Orb */}
+      {/* Detached Liquid Glass Action Pill */}
       <button
         type="button"
         onClick={onOrbAction}
         aria-label={orbAria}
         title={orbAria}
-        className="liquid-glass pointer-events-auto flex items-center justify-center w-14 h-14 rounded-full cursor-pointer active:scale-92 focus:outline-none focus-visible:ring-2"
+        className="liquid-glass pointer-events-auto flex items-center justify-center gap-1.5 h-14 px-3.5 sm:px-4 rounded-full cursor-pointer active:scale-92 focus:outline-none focus-visible:ring-2 whitespace-nowrap shrink-0"
         style={{ color: 'var(--accent)' }}
       >
-        <span key={activeTab} className="animate-orb-morph flex items-center justify-center">
-          {activeTab === 'bookshelf' && <Plus size={24} weight="regular" />}
-          {activeTab === 'study' && <Play size={22} weight="fill" />}
-          {activeTab === 'me' && <ArrowsClockwise size={22} weight="regular" />}
+        <span key={activeTab} className="animate-orb-morph flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0">
+          {activeTab === 'bookshelf' && (
+            <>
+              <Plus size={19} weight="bold" className="shrink-0" />
+              <span className="font-medium leading-none whitespace-nowrap shrink-0" style={{ fontSize: '13px' }}>导入</span>
+            </>
+          )}
+          {activeTab === 'study' && (
+            <>
+              <Play size={18} weight="fill" className="shrink-0" />
+              <span className="font-medium leading-none whitespace-nowrap shrink-0" style={{ fontSize: '13px' }}>复习</span>
+            </>
+          )}
+          {activeTab === 'me' && (
+            <>
+              <ArrowsClockwise size={18} weight="regular" className="shrink-0" />
+              <span className="font-medium leading-none whitespace-nowrap shrink-0" style={{ fontSize: '13px' }}>同步</span>
+            </>
+          )}
         </span>
       </button>
     </div>
