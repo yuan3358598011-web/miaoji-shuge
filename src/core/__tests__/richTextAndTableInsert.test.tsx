@@ -1,11 +1,16 @@
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 import {
   htmlToInlineMarkdown,
   inlineTokensToHtml,
   renderRichInlineTokens,
   stripInlineFormatting,
 } from '../../components/reader/RichTextInline';
+import { RichEditable, type FormatApplyResult, type RichEditorHandle } from '../../components/reader/RichEditable';
 import {
   insertTableIntoBlocks,
   insertTableIntoNoteMarkdown,
@@ -79,6 +84,44 @@ describe('Cursor-positioned table insertion', () => {
     expect(fallbackAppend.map((b) => b.id)).toEqual(['p1', 'ol1', 'p3', 'tbl-new']);
   });
 
+  it('splits paragraph mid-sentence, inserts before at start, and inserts after at end', () => {
+    const blocks: RichBlock[] = [
+      { id: 'p1', type: 'paragraph', text: '前半句后半句' },
+      { id: 'p2', type: 'paragraph', text: '结尾段落' },
+    ];
+
+    // Mid-sentence split: "前半句" + table + "后半句"
+    const midSplit = insertTableIntoBlocks(blocks, sampleTableBlock, 'p1', {
+      beforeMarkdown: '前半句',
+      afterMarkdown: '后半句',
+      isAtStart: false,
+      isAtEnd: false,
+    });
+    expect(midSplit.map((b) => b.type)).toEqual(['paragraph', 'table', 'paragraph', 'paragraph']);
+    expect(midSplit[0]).toMatchObject({ id: 'p1', type: 'paragraph', text: '前半句' });
+    expect(midSplit[1]).toMatchObject({ id: 'tbl-new', type: 'table' });
+    expect(midSplit[2]).toMatchObject({ type: 'paragraph', text: '后半句' });
+    expect(midSplit[3]).toMatchObject({ id: 'p2', type: 'paragraph', text: '结尾段落' });
+
+    // Start-of-paragraph insert: table placed before paragraph
+    const atStart = insertTableIntoBlocks(blocks, sampleTableBlock, 'p1', {
+      beforeMarkdown: '',
+      afterMarkdown: '前半句后半句',
+      isAtStart: true,
+      isAtEnd: false,
+    });
+    expect(atStart.map((b) => b.id)).toEqual(['tbl-new', 'p1', 'p2']);
+
+    // End-of-paragraph insert: table placed after paragraph
+    const atEnd = insertTableIntoBlocks(blocks, sampleTableBlock, 'p1', {
+      beforeMarkdown: '前半句后半句',
+      afterMarkdown: '',
+      isAtStart: false,
+      isAtEnd: true,
+    });
+    expect(atEnd.map((b) => b.id)).toEqual(['p1', 'tbl-new', 'p2']);
+  });
+
   it('inserts Markdown table right after the active line/segment in note mode', () => {
     const noteMd = [
       '## 第一章',
@@ -106,6 +149,165 @@ describe('Cursor-positioned table insertion', () => {
     if (chunksSecond[2].kind === 'outline' && chunksSecond[4].kind === 'outline') {
       expect(chunksSecond[2].markdown.trim()).toBe('- 第二点');
       expect(chunksSecond[4].markdown.trim()).toBe('- 第三点');
+    }
+  });
+
+  it('splits a note line mid-sentence around an inserted Markdown table', () => {
+    const noteMd = ['## 第一章', '- 前半句后半句', '- 第二点'].join('\n');
+    const mdTable = '| 列 1 | 列 2 |\n| --- | --- |\n| R1C1 | R1C2 |';
+
+    const result = insertTableIntoNoteMarkdown(noteMd, mdTable, 'ch1', 'note-ch1-1', '前半句后半句', {
+      beforeMarkdown: '前半句',
+      afterMarkdown: '后半句',
+      isAtStart: false,
+      isAtEnd: false,
+    });
+    const chunks = splitMarkdownNoteWithTables(result);
+    expect(chunks.map((c) => c.kind)).toEqual(['outline', 'table', 'outline']);
+    if (chunks[0].kind === 'outline' && chunks[2].kind === 'outline') {
+      expect(chunks[0].markdown).toContain('- 前半句');
+      expect(chunks[0].markdown).not.toContain('后半句');
+      expect(chunks[2].markdown).toContain('- 后半句');
+      expect(chunks[2].markdown).toContain('- 第二点');
+    }
+  });
+});
+
+describe('Smart # tag toggle and splitAtCaret in RichEditable', () => {
+  function mountEditor(initialValue: string) {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    let latestHandle: RichEditorHandle | null = null;
+    const committed: string[] = [];
+
+    const root = createRoot(container);
+    act(() => {
+      root.render(
+        <RichEditable
+          id="ed-test"
+          value={initialValue}
+          editable
+          autoFocus
+          focusAtEnd={false}
+          onCommit={(md) => committed.push(md)}
+          onRegisterEditor={(h) => {
+            if (h) latestHandle = h;
+          }}
+        />
+      );
+    });
+
+    const selectOffsets = (start: number, end: number) => {
+      const el = latestHandle!.element;
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let pos = 0;
+      let startNode: Node | null = null;
+      let startOff = 0;
+      let endNode: Node | null = null;
+      let endOff = 0;
+      let cur: Node | null;
+      while ((cur = walker.nextNode())) {
+        const len = cur.textContent?.length ?? 0;
+        if (!startNode && pos + len >= start) {
+          startNode = cur;
+          startOff = start - pos;
+        }
+        if (!endNode && pos + len >= end) {
+          endNode = cur;
+          endOff = end - pos;
+          break;
+        }
+        pos += len;
+      }
+      const range = document.createRange();
+      range.setStart(startNode!, startOff);
+      range.setEnd(endNode!, endOff);
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+      latestHandle!.saveSelection();
+    };
+
+    const cleanup = () => {
+      act(() => root.unmount());
+      container.remove();
+    };
+
+    const applyTag = (tag?: string): FormatApplyResult | null => {
+      let result: FormatApplyResult | null = null;
+      act(() => {
+        result = latestHandle!.applyFormat(tag !== undefined ? { type: 'insertTag', tag } : { type: 'insertTag' });
+      });
+      return result;
+    };
+
+    return { getHandle: () => latestHandle!, selectOffsets, applyTag, committed, cleanup };
+  }
+
+  it('wraps selected text with # without deleting it, and toggles # off on second click', () => {
+    const { getHandle, selectOffsets, applyTag, cleanup } = mountEditor('学习重点内容');
+    try {
+      selectOffsets(2, 4); // "重点"
+
+      const first = applyTag();
+      expect(first?.noSelection).toBeUndefined();
+      expect(first?.nextMarkdown).toBe('学习#重点内容');
+      expect(getHandle().element.querySelector('.fmt-tag')?.textContent).toBe('#重点');
+
+      // Second invocation toggles # off cleanly and preserves the exact word
+      const second = applyTag();
+      expect(second?.nextMarkdown).toBe('学习重点内容');
+      expect(getHandle().element.querySelector('.fmt-tag')).toBeNull();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('returns noSelection when collapsed without tag, and inserts explicit tag without deleting text', () => {
+    const { selectOffsets, applyTag, cleanup } = mountEditor('社会工作实务');
+    try {
+      selectOffsets(2, 2); // collapsed after "社会"
+
+      const emptyRes = applyTag();
+      expect(emptyRes?.noSelection).toBe(true);
+      expect(emptyRes?.nextMarkdown).toBe('社会工作实务');
+
+      const insertedRes = applyTag('##考点 ');
+      expect(insertedRes?.noSelection).toBeUndefined();
+      expect(insertedRes?.nextMarkdown).toBe('社会#考点 工作实务');
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('splits markdown cleanly at caret across start, middle, and end', () => {
+    const { getHandle, selectOffsets, cleanup } = mountEditor('前半句后半句');
+    try {
+      selectOffsets(0, 0);
+      expect(getHandle().splitAtCaret()).toEqual({
+        beforeMarkdown: '',
+        afterMarkdown: '前半句后半句',
+        isAtStart: true,
+        isAtEnd: false,
+      });
+
+      selectOffsets(3, 3);
+      expect(getHandle().splitAtCaret()).toEqual({
+        beforeMarkdown: '前半句',
+        afterMarkdown: '后半句',
+        isAtStart: false,
+        isAtEnd: false,
+      });
+
+      selectOffsets(6, 6);
+      expect(getHandle().splitAtCaret()).toEqual({
+        beforeMarkdown: '前半句后半句',
+        afterMarkdown: '',
+        isAtStart: false,
+        isAtEnd: true,
+      });
+    } finally {
+      cleanup();
     }
   });
 });

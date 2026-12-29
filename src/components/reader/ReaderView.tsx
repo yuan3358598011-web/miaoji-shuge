@@ -27,6 +27,7 @@ import {
   BookOpen,
   FileText,
   LinkBreak,
+  Hash,
   X,
 } from '@phosphor-icons/react';
 import type {
@@ -57,11 +58,12 @@ import {
   getAutoLinkTerms,
   resolveWikiLink,
 } from '../../core/connectors/wikilinks';
-import { renderRichInlineTokens } from './RichTextInline';
+import { inlineTokensToHtml, renderRichInlineTokens } from './RichTextInline';
 import {
   countOutlineNodesRecursive,
   createOutlineNodeId,
   extractEditableOutlineFromMarkdown,
+  findOutlineNode,
   insertTableIntoBlocks,
   insertTableIntoNoteMarkdown,
   parseStructuredNoteToSegments,
@@ -344,6 +346,13 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const [linkUrlError, setLinkUrlError] = useState('');
   const linkPopoverRef = useRef<HTMLDivElement | null>(null);
   const [linkPopoverPos, setLinkPopoverPos] = useState<{ left: number; top: number } | null>(null);
+  const [tagPicker, setTagPicker] = useState<{
+    editor: RichEditorHandle;
+    anchorRect: { left: number; top: number; bottom: number; width: number; height: number };
+  } | null>(null);
+  const [tagInput, setTagInput] = useState('');
+  const tagPopoverRef = useRef<HTMLDivElement | null>(null);
+  const [tagPopoverPos, setTagPopoverPos] = useState<{ left: number; top: number } | null>(null);
   const [sourceFilter, setSourceFilter] = useState<Record<Highlight['source'], boolean>>({
     import: true,
     rule: true,
@@ -370,6 +379,13 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     setToolbarOverlayOpen(false);
   };
 
+  const closeTagPicker = () => {
+    setTagPicker(null);
+    setTagPopoverPos(null);
+    setTagInput('');
+    setToolbarOverlayOpen(false);
+  };
+
   useEffect(() => {
     return () => setToolbarOverlayOpen(false);
   }, []);
@@ -377,11 +393,13 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   useEffect(() => {
     if (!editMode) {
       closeLinkPicker();
+      closeTagPicker();
     }
   }, [editMode]);
 
   useEffect(() => {
     closeLinkPicker();
+    closeTagPicker();
   }, [activeChapter?.id, viewMode]);
 
   useEffect(() => {
@@ -406,6 +424,28 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     };
   }, [linkPicker]);
 
+  useEffect(() => {
+    if (!tagPicker) return;
+    const onOutsidePointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest('[data-tag-popover="true"]')) return;
+      if (target.closest('[data-tag-toolbar-trigger="true"]')) return;
+      closeTagPicker();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        closeTagPicker();
+      }
+    };
+    document.addEventListener('pointerdown', onOutsidePointerDown, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onOutsidePointerDown, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [tagPicker]);
+
   useLayoutEffect(() => {
     if (!linkPicker || typeof window === 'undefined') return;
     const vw = window.innerWidth;
@@ -423,6 +463,43 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     }
     setLinkPopoverPos({ left, top });
   }, [linkPicker, linkTab, linkSearchQuery, linkUrlError]);
+
+  const availableTags = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    const pushTags = (tags?: string[]) => {
+      if (!tags) return;
+      for (const raw of tags) {
+        const cleaned = raw.trim().replace(/^#+/, '').trim();
+        if (!cleaned || cleaned === '标签' || seen.has(cleaned)) continue;
+        seen.add(cleaned);
+        out.push(cleaned);
+      }
+    };
+    pushTags(book.tags);
+    for (const b of libraryBooks) {
+      if (b.id !== book.id) pushTags(b.tags);
+    }
+    return out;
+  }, [book.id, book.tags, libraryBooks]);
+
+  useLayoutEffect(() => {
+    if (!tagPicker || typeof window === 'undefined') return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const popW = Math.min(300, vw - 24);
+    const popH = tagPopoverRef.current?.offsetHeight || 160;
+    const left = Math.min(Math.max(12, tagPicker.anchorRect.left), vw - popW - 12);
+    let top: number;
+    if (tagPicker.anchorRect.bottom + 8 + popH <= vh - 12) {
+      top = tagPicker.anchorRect.bottom + 8;
+    } else if (tagPicker.anchorRect.top - 8 - popH >= 12) {
+      top = tagPicker.anchorRect.top - 8 - popH;
+    } else {
+      top = Math.max(12, Math.min(tagPicker.anchorRect.bottom + 8, vh - popH - 12));
+    }
+    setTagPopoverPos({ left, top });
+  }, [tagPicker, availableTags.length, tagInput]);
 
   const internalLinkCandidates = useMemo(() => {
     const items: Array<{
@@ -628,18 +705,31 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     stripSentenceIdsFromNote(activeChapter?.structuredNoteMd ?? '')
   );
   const [draftBlocks, setDraftBlocks] = useState<RichBlock[]>(activeChapter?.blocks ?? []);
+  const draftBlocksRef = useRef<RichBlock[]>(draftBlocks);
+  draftBlocksRef.current = draftBlocks;
   const saveTimerRef = useRef<number | null>(null);
+  const paragraphEditorsRef = useRef<Map<string, RichEditorHandle>>(new Map());
+  const [autoFocusBlockId, setAutoFocusBlockId] = useState<string | null>(null);
+  const [autoFocusAtEnd, setAutoFocusAtEnd] = useState(false);
+  const [autoFocusOutlineId, setAutoFocusOutlineId] = useState<string | null>(null);
+  const focusSeqRef = useRef(0);
+  const [focusRequest, setFocusRequest] = useState<{ id: string; offset?: number | 'end'; seq: number } | null>(null);
 
   useEffect(() => {
     setDraftNoteMd(stripSentenceIdsFromNote(activeChapter?.structuredNoteMd ?? ''));
-    setDraftBlocks(activeChapter?.blocks ?? []);
+    const nextBlocks = activeChapter?.blocks ?? [];
+    draftBlocksRef.current = nextBlocks;
+    setDraftBlocks(nextBlocks);
+    setAutoFocusBlockId(null);
+    setAutoFocusOutlineId(null);
+    setFocusRequest(null);
   }, [activeChapter?.id, activeChapter?.structuredNoteMd, activeChapter?.blocks]);
 
   const scheduleChapterSave = (patch: Partial<Chapter>) => {
     if (!activeChapter || !onUpdateChapter) return;
     const merged: Chapter = {
       ...activeChapter,
-      blocks: patch.blocks ?? draftBlocks,
+      blocks: patch.blocks ?? draftBlocksRef.current,
       structuredNoteMd: patch.structuredNoteMd ?? draftNoteMd,
       ...patch,
     };
@@ -668,13 +758,17 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   };
 
   const handleUpdateBlock = (blockId: string, updater: (b: RichBlock) => RichBlock) => {
-    const nextBlocks = draftBlocks.map((b) => (b.id === blockId ? updater(b) : b));
+    const cur = draftBlocksRef.current;
+    if (!cur.some((b) => b.id === blockId)) return;
+    const nextBlocks = cur.map((b) => (b.id === blockId ? updater(b) : b));
+    draftBlocksRef.current = nextBlocks;
     setDraftBlocks(nextBlocks);
     scheduleChapterSave({ blocks: nextBlocks });
   };
 
   const handleDeleteBlock = (blockId: string) => {
-    const nextBlocks = draftBlocks.filter((b) => b.id !== blockId);
+    const nextBlocks = draftBlocksRef.current.filter((b) => b.id !== blockId);
+    draftBlocksRef.current = nextBlocks;
     setDraftBlocks(nextBlocks);
     scheduleChapterSave({ blocks: nextBlocks });
   };
@@ -699,14 +793,130 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     });
   };
 
+  const getCleanLengthFromMarkdown = (md: string): number => {
+    if (typeof document === 'undefined') return md.length;
+    const div = document.createElement('div');
+    div.innerHTML = inlineTokensToHtml(md);
+    return div.textContent?.length ?? 0;
+  };
+
+  const handleParagraphKeyDown = (
+    e: React.KeyboardEvent<HTMLDivElement>,
+    blockId: string,
+    currentMd: string
+  ) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      const editor =
+        paragraphEditorsRef.current.get(blockId) ??
+        (activeOutlineEditorRef.current?.id === blockId ? activeOutlineEditorRef.current : null);
+      const split = editor?.splitAtCaret();
+      const beforeMd = split ? split.beforeMarkdown : currentMd;
+      const afterMd = split ? split.afterMarkdown : '';
+      editor?.setContent(beforeMd);
+
+      const cur = draftBlocksRef.current;
+      const idx = cur.findIndex((b) => b.id === blockId);
+      if (idx < 0) return;
+
+      const newBlockId = `blk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const nextBlocks = [...cur];
+      const target = nextBlocks[idx];
+      if (target.type === 'paragraph') {
+        nextBlocks[idx] = { ...target, text: beforeMd };
+      }
+      nextBlocks.splice(idx + 1, 0, { id: newBlockId, type: 'paragraph', text: afterMd });
+      draftBlocksRef.current = nextBlocks;
+      setAutoFocusAtEnd(false);
+      setAutoFocusBlockId(newBlockId);
+      setDraftBlocks(nextBlocks);
+      scheduleChapterSave({ blocks: nextBlocks });
+      return;
+    }
+
+    if (e.key === 'Backspace' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const editor =
+        paragraphEditorsRef.current.get(blockId) ??
+        (activeOutlineEditorRef.current?.id === blockId ? activeOutlineEditorRef.current : null);
+      const split = editor?.splitAtCaret();
+      if (!split || !split.isAtStart) return;
+
+      const cur = draftBlocksRef.current;
+      const idx = cur.findIndex((b) => b.id === blockId);
+      if (idx < 0) return;
+
+      const isEmpty = currentMd === '' && (editor?.getCleanText() ?? '') === '';
+      if (isEmpty && cur.length > 1) {
+        e.preventDefault();
+        let prevParaId: string | null = null;
+        for (let i = idx - 1; i >= 0; i -= 1) {
+          if (cur[i].type === 'paragraph') {
+            prevParaId = cur[i].id;
+            break;
+          }
+        }
+        const nextBlocks = cur.filter((_, i) => i !== idx);
+        draftBlocksRef.current = nextBlocks;
+        setDraftBlocks(nextBlocks);
+        scheduleChapterSave({ blocks: nextBlocks });
+        if (prevParaId) {
+          focusSeqRef.current += 1;
+          setFocusRequest({ id: prevParaId, offset: 'end', seq: focusSeqRef.current });
+        }
+        return;
+      }
+
+      if (idx > 0 && cur[idx - 1].type === 'paragraph') {
+        e.preventDefault();
+        const prevPara = cur[idx - 1] as Extract<RichBlock, { type: 'paragraph' }>;
+        const prevEditor = paragraphEditorsRef.current.get(prevPara.id);
+        const junctionOffset =
+          prevEditor && prevEditor.element.isConnected
+            ? prevEditor.getCleanText().length
+            : getCleanLengthFromMarkdown(prevPara.text);
+        const mergedMd = `${prevPara.text}${currentMd}`;
+        prevEditor?.setContent(mergedMd);
+
+        const nextBlocks = cur
+          .filter((_, i) => i !== idx)
+          .map((b) => (b.id === prevPara.id && b.type === 'paragraph' ? { ...b, text: mergedMd } : b));
+        draftBlocksRef.current = nextBlocks;
+        setDraftBlocks(nextBlocks);
+        scheduleChapterSave({ blocks: nextBlocks });
+        focusSeqRef.current += 1;
+        setFocusRequest({ id: prevPara.id, offset: junctionOffset, seq: focusSeqRef.current });
+      }
+    }
+  };
+
   const handleAddBlock = (type: 'paragraph' | 'outline') => {
+    const newBlockId = `blk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const newBlock: RichBlock =
       type === 'outline'
-        ? { id: `blk-${Date.now()}`, type: 'outline', items: [{ id: createOutlineNodeId(), text: '', children: [] }] }
-        : { id: `blk-${Date.now()}`, type: 'paragraph', text: '' };
-    const nextBlocks = [...draftBlocks, newBlock];
+        ? { id: newBlockId, type: 'outline', items: [{ id: createOutlineNodeId(), text: '', children: [] }] }
+        : { id: newBlockId, type: 'paragraph', text: '' };
+    const cur = draftBlocksRef.current;
+    const activeId = activeOutlineEditorRef.current?.id;
+    const activeIdx = activeId
+      ? cur.findIndex(
+          (b) => b.id === activeId || (b.type === 'outline' && findOutlineNode(b.items, activeId) !== null)
+        )
+      : -1;
+    const nextBlocks = [...cur];
+    if (activeIdx >= 0) {
+      nextBlocks.splice(activeIdx + 1, 0, newBlock);
+    } else {
+      nextBlocks.push(newBlock);
+    }
+    draftBlocksRef.current = nextBlocks;
     setDraftBlocks(nextBlocks);
     scheduleChapterSave({ blocks: nextBlocks });
+    if (type === 'paragraph') {
+      setAutoFocusAtEnd(false);
+      setAutoFocusBlockId(newBlockId);
+    } else {
+      setAutoFocusOutlineId(newBlockId);
+    }
   };
 
   // Floating selection helper for manual highlighting
@@ -834,6 +1044,17 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         activeOutlineEditorRef.current && activeOutlineEditorRef.current.element.isConnected
           ? activeOutlineEditorRef.current
           : null;
+      const split = liveEditor?.splitAtCaret() ?? null;
+      if (
+        liveEditor &&
+        split &&
+        !split.isAtStart &&
+        !split.isAtEnd &&
+        split.beforeMarkdown.trim().length > 0 &&
+        split.afterMarkdown.trim().length > 0
+      ) {
+        liveEditor.setContent(split.beforeMarkdown);
+      }
       if (viewMode === 'note') {
         const mdTable = [headerRow, sepRow, ...bodyRows].join('\n');
         const nextMd = insertTableIntoNoteMarkdown(
@@ -841,12 +1062,14 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           mdTable,
           activeChapter?.id ?? '',
           liveEditor?.id,
-          liveEditor?.getText()
+          liveEditor?.getText(),
+          split
         );
         setDraftNoteMd(nextMd);
         scheduleChapterSave({ structuredNoteMd: nextMd });
       } else {
-        const nextBlocks = insertTableIntoBlocks(draftBlocks, tableBlock, liveEditor?.id);
+        const nextBlocks = insertTableIntoBlocks(draftBlocksRef.current, tableBlock, liveEditor?.id, split);
+        draftBlocksRef.current = nextBlocks;
         setDraftBlocks(nextBlocks);
         scheduleChapterSave({ blocks: nextBlocks });
       }
@@ -859,11 +1082,34 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       return;
     }
 
+    if (action.type === 'insertTag' && !action.tag) {
+      if (tagPicker) {
+        closeTagPicker();
+        return;
+      }
+      if (linkPicker) closeLinkPicker();
+      editor.saveSelection();
+      const res = editor.applyFormat(action);
+      if (res?.noSelection) {
+        const rect = editor.getSelectionRect();
+        const anchorRect = rect
+          ? { left: rect.left, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height }
+          : { left: 24, top: 140, bottom: 164, width: 120, height: 24 };
+        setToolbarOverlayOpen(true);
+        setTagInput('');
+        setTagPicker({ editor, anchorRect });
+        return;
+      }
+      setActiveFormats(editor.getActiveFormats());
+      return;
+    }
+
     if (action.type === 'wikilink' && !action.target && !action.url && !action.remove) {
       if (linkPicker) {
         closeLinkPicker();
         return;
       }
+      if (tagPicker) closeTagPicker();
       editor.saveSelection();
       const formats = editor.getActiveFormats();
       if (!editor.hasSelection() && !formats.hasSelection) {
@@ -1259,7 +1505,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               type="button"
               onClick={() => handleDeleteBlock(blk.id)}
               aria-label="删除标题"
-              className="shrink-0 opacity-60 hover:opacity-100 bg-transparent border-0 cursor-pointer p-1"
+              className="shrink-0 opacity-0 group-hover:opacity-65 group-focus-within:opacity-65 hover:!opacity-100 focus-visible:opacity-100 transition-opacity bg-transparent border-0 cursor-pointer p-1"
               style={{ color: 'var(--ink-tertiary)' }}
             >
               <Trash size={15} />
@@ -1285,26 +1531,31 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               id={blk.id}
               value={blk.text}
               editable
+              autoFocus={autoFocusBlockId === blk.id}
+              focusAtEnd={autoFocusAtEnd}
+              focusRequest={focusRequest?.id === blk.id ? focusRequest : null}
               placeholder="输入段落内容…"
               onCommit={(val) =>
                 handleUpdateBlock(blk.id, (b) => (b.type === 'paragraph' ? { ...b, text: val } : b))
               }
+              onKeyDown={(e, md) => handleParagraphKeyDown(e, blk.id, md)}
               onRegisterEditor={(ed) => {
-                if (ed) activeOutlineEditorRef.current = ed;
+                if (ed) {
+                  activeOutlineEditorRef.current = ed;
+                  paragraphEditorsRef.current.set(blk.id, ed);
+                }
               }}
               onMouseUp={() => handleParagraphMouseUp(blk.id, blk.text)}
               className="flex-1 min-w-0"
               style={{
                 lineHeight: 1.85,
-                borderBottom: '0.5px solid var(--hairline)',
-                paddingBottom: '6px',
               }}
             />
             <button
               type="button"
               onClick={() => handleDeleteBlock(blk.id)}
               aria-label="删除段落"
-              className="shrink-0 opacity-60 hover:opacity-100 bg-transparent border-0 cursor-pointer p-1 mt-1"
+              className="shrink-0 opacity-0 group-hover:opacity-65 group-focus-within:opacity-65 hover:!opacity-100 focus-visible:opacity-100 transition-opacity bg-transparent border-0 cursor-pointer p-1 mt-1"
               style={{ color: 'var(--ink-tertiary)' }}
             >
               <Trash size={15} />
@@ -1350,7 +1601,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                 const nextMd = serializeOutlineToMarkdown(nextItems, activeChapter.title);
                 setDraftNoteMd(nextMd);
                 scheduleChapterSave({
-                  blocks: draftBlocks.map((b) =>
+                  blocks: draftBlocksRef.current.map((b) =>
                     b.id === blk.id && b.type === 'outline' ? { ...b, items: nextItems } : b
                   ),
                   structuredNoteMd: nextMd,
@@ -1381,6 +1632,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             items={blk.items}
             rootTitle={activeChapter?.title ?? book.title}
             editable={editMode}
+            initialEditingId={autoFocusOutlineId === blk.id ? blk.items[0]?.id : undefined}
             expandSignal={expandSignal}
             collapseSignal={collapseSignal}
             onActiveEditorChange={(ed) => {
@@ -1392,7 +1644,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                 const nextMd = serializeOutlineToMarkdown(nextItems, activeChapter.title);
                 setDraftNoteMd(nextMd);
                 scheduleChapterSave({
-                  blocks: draftBlocks.map((b) =>
+                  blocks: draftBlocksRef.current.map((b) =>
                     b.id === blk.id && b.type === 'outline' ? { ...b, items: nextItems } : b
                   ),
                   structuredNoteMd: nextMd,
@@ -3019,6 +3271,101 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               </button>
             </form>
           )}
+        </div>,
+        document.body
+      )}
+
+      {tagPicker && typeof document !== 'undefined' && createPortal(
+        <div
+          ref={tagPopoverRef}
+          data-tag-popover="true"
+          role="dialog"
+          aria-label="插入标签"
+          onPointerDown={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className="fixed z-50 rounded-2xl p-3 animate-pop-in flex flex-col gap-2.5"
+          style={{
+            width: 'min(300px, calc(100vw - 24px))',
+            left: `${tagPopoverPos?.left ?? Math.min(Math.max(12, tagPicker.anchorRect.left), window.innerWidth - Math.min(300, window.innerWidth - 24) - 12)}px`,
+            top: `${tagPopoverPos?.top ?? Math.max(12, tagPicker.anchorRect.bottom + 8)}px`,
+            background: 'var(--bg-surface)',
+            border: '1px solid var(--hairline)',
+            boxShadow: '0 10px 28px -6px rgba(0, 0, 0, 0.14)',
+            color: 'var(--ink-primary)',
+            fontFamily: 'var(--font-sans)',
+            fontSize: '13px',
+          }}
+        >
+          {availableTags.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+              {availableTags.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    const res = tagPicker.editor.applyFormat({ type: 'insertTag', tag });
+                    if (res) {
+                      setActiveFormats(tagPicker.editor.getActiveFormats());
+                    }
+                    closeTagPicker();
+                  }}
+                  className="inline-flex items-center gap-0.5 h-7 px-2.5 rounded-full border-0 cursor-pointer hover:opacity-85"
+                  style={{
+                    background: 'var(--bg-subtle)',
+                    color: 'var(--accent)',
+                    fontSize: '13px',
+                    fontWeight: 500,
+                  }}
+                >
+                  <Hash size={13} />
+                  <span>{tag}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <form
+            className="flex items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const clean = tagInput.replace(/^#+/, '').trim();
+              if (!clean) return;
+              const res = tagPicker.editor.applyFormat({ type: 'insertTag', tag: clean });
+              if (res) {
+                setActiveFormats(tagPicker.editor.getActiveFormats());
+              }
+              closeTagPicker();
+            }}
+          >
+            <input
+              type="text"
+              autoFocus
+              value={tagInput}
+              onChange={(e) => setTagInput(e.target.value)}
+              placeholder="输入新标签名，回车插入"
+              className="flex-1 min-w-0 h-9 px-3 rounded-xl border-0 outline-none"
+              style={{
+                background: 'var(--bg-subtle)',
+                color: 'var(--ink-primary)',
+                fontSize: '13px',
+              }}
+            />
+            <button
+              type="submit"
+              onMouseDown={(e) => e.preventDefault()}
+              disabled={!tagInput.replace(/^#+/, '').trim()}
+              className="h-9 px-3.5 rounded-xl border-0 cursor-pointer font-medium shrink-0 disabled:opacity-45"
+              style={{
+                background: 'var(--accent)',
+                color: 'var(--accent-ink)',
+                fontSize: '13px',
+              }}
+            >
+              插入
+            </button>
+          </form>
         </div>,
         document.body
       )}

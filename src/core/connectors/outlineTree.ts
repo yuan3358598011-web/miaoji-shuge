@@ -470,15 +470,48 @@ export function splitMarkdownNoteWithTables(md: string): NoteWithTableChunk[] {
   return chunks;
 }
 
+export interface CaretSplitInfo {
+  beforeMarkdown: string;
+  afterMarkdown: string;
+  isAtStart: boolean;
+  isAtEnd: boolean;
+}
+
 export function spliceMarkdownTableAfterLine(
   md: string,
   targetLineIdx: number,
-  mdTable: string
+  mdTable: string,
+  split?: CaretSplitInfo | null
 ): string {
   const lines = md.split(/\r?\n/);
   if (targetLineIdx < 0 || targetLineIdx >= lines.length) {
     return md.trimEnd() ? `${md.trimEnd()}\n\n${mdTable}\n` : `${mdTable}\n`;
   }
+
+  if (split) {
+    if (split.isAtStart && split.afterMarkdown.trim().length > 0) {
+      const before = lines.slice(0, targetLineIdx).join('\n').trimEnd();
+      const after = lines.slice(targetLineIdx).join('\n').trimStart();
+      return before ? `${before}\n\n${mdTable}\n\n${after}` : `${mdTable}\n\n${after}`;
+    }
+    if (
+      !split.isAtStart &&
+      !split.isAtEnd &&
+      split.beforeMarkdown.trim().length > 0 &&
+      split.afterMarkdown.trim().length > 0
+    ) {
+      const rawLine = lines[targetLineIdx];
+      const bulletMatch = rawLine.match(/^(\s*(?:[-*•+]|\d+\.)\s+)/);
+      const headingMatch = !bulletMatch ? rawLine.match(/^(\s*#{1,6}\s+)/) : null;
+      const linePrefix = bulletMatch?.[1] ?? headingMatch?.[1] ?? '';
+      const firstLine = `${linePrefix}${split.beforeMarkdown.trimEnd()}`;
+      const secondLine = `${linePrefix}${split.afterMarkdown.trimStart()}`;
+      const before = [...lines.slice(0, targetLineIdx), firstLine].join('\n').trimEnd();
+      const after = [secondLine, ...lines.slice(targetLineIdx + 1)].join('\n').trimStart();
+      return after ? `${before}\n\n${mdTable}\n\n${after}` : `${before}\n\n${mdTable}\n`;
+    }
+  }
+
   let insertAt = targetLineIdx + 1;
   while (insertAt < lines.length && /^注[:：]\s*/.test(lines[insertAt].trim())) {
     insertAt += 1;
@@ -496,7 +529,8 @@ export function insertTableIntoNoteMarkdown(
   mdTable: string,
   chapterId: string,
   activeEditorId?: string,
-  activeEditorText?: string
+  activeEditorText?: string,
+  split?: CaretSplitInfo | null
 ): string {
   const chunks = splitMarkdownNoteWithTables(md);
   const hasTables = chunks.some((c) => c.kind === 'table');
@@ -507,7 +541,7 @@ export function insertTableIntoNoteMarkdown(
       if (activeEditorId.startsWith(prefix)) {
         const lineIdx = Number(activeEditorId.slice(prefix.length));
         if (Number.isInteger(lineIdx) && lineIdx >= 0) {
-          return spliceMarkdownTableAfterLine(md, lineIdx, mdTable);
+          return spliceMarkdownTableAfterLine(md, lineIdx, mdTable, split);
         }
       }
     }
@@ -516,7 +550,7 @@ export function insertTableIntoNoteMarkdown(
       const lines = md.split(/\r?\n/);
       const matchedIdx = lines.findIndex((l) => stripBulletPrefix(l) === cleanNeedle);
       if (matchedIdx >= 0) {
-        return spliceMarkdownTableAfterLine(md, matchedIdx, mdTable);
+        return spliceMarkdownTableAfterLine(md, matchedIdx, mdTable, split);
       }
     }
     return md.trimEnd() ? `${md.trimEnd()}\n\n${mdTable}\n` : `${mdTable}\n`;
@@ -540,7 +574,7 @@ export function insertTableIntoNoteMarkdown(
         if (Number.isInteger(localLineIdx) && localLineIdx >= 0) {
           const updated = chunks.map((c, idx) =>
             idx === ci && c.kind === 'outline'
-              ? { kind: 'outline' as const, markdown: spliceMarkdownTableAfterLine(c.markdown, localLineIdx, mdTable) }
+              ? { kind: 'outline' as const, markdown: spliceMarkdownTableAfterLine(c.markdown, localLineIdx, mdTable, split) }
               : c
           );
           return `${updated.map(serializeChunk).join('\n\n').trimEnd()}\n`;
@@ -559,7 +593,7 @@ export function insertTableIntoNoteMarkdown(
       if (matchedIdx >= 0) {
         const updated = chunks.map((c, idx) =>
           idx === ci && c.kind === 'outline'
-            ? { kind: 'outline' as const, markdown: spliceMarkdownTableAfterLine(c.markdown, matchedIdx, mdTable) }
+            ? { kind: 'outline' as const, markdown: spliceMarkdownTableAfterLine(c.markdown, matchedIdx, mdTable, split) }
             : c
         );
         return `${updated.map(serializeChunk).join('\n\n').trimEnd()}\n`;
@@ -573,7 +607,8 @@ export function insertTableIntoNoteMarkdown(
 export function insertTableIntoBlocks(
   blocks: RichBlock[],
   tableBlock: RichBlock,
-  activeEditorId?: string
+  activeEditorId?: string,
+  split?: CaretSplitInfo | null
 ): RichBlock[] {
   const next = [...blocks];
   if (activeEditorId) {
@@ -581,6 +616,31 @@ export function insertTableIntoBlocks(
       (b) => b.id === activeEditorId || (b.type === 'outline' && findOutlineNode(b.items, activeEditorId) !== null)
     );
     if (idx >= 0) {
+      const target = next[idx];
+      if (target.type === 'paragraph' && target.id === activeEditorId && split) {
+        if (split.isAtStart && split.afterMarkdown.trim().length > 0) {
+          next.splice(idx, 0, tableBlock);
+          return next;
+        }
+        if (
+          !split.isAtStart &&
+          !split.isAtEnd &&
+          split.beforeMarkdown.trim().length > 0 &&
+          split.afterMarkdown.trim().length > 0
+        ) {
+          const beforeParagraph: RichBlock = {
+            ...target,
+            text: split.beforeMarkdown,
+          };
+          const afterParagraph: RichBlock = {
+            id: `${target.id}-split-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+            type: 'paragraph',
+            text: split.afterMarkdown,
+          };
+          next.splice(idx, 1, beforeParagraph, tableBlock, afterParagraph);
+          return next;
+        }
+      }
       next.splice(idx + 1, 0, tableBlock);
       return next;
     }

@@ -18,6 +18,13 @@ export interface FormatApplyResult {
   noSelection?: boolean;
 }
 
+export interface CaretSplitResult {
+  beforeMarkdown: string;
+  afterMarkdown: string;
+  isAtStart: boolean;
+  isAtEnd: boolean;
+}
+
 export interface RichEditorHandle {
   id: string;
   element: HTMLElement;
@@ -31,6 +38,8 @@ export interface RichEditorHandle {
   restoreSelection: () => boolean;
   getActiveFormats: () => ActiveFormatState;
   applyFormat: (action: InlineFormatAction) => FormatApplyResult | null;
+  splitAtCaret: () => CaretSplitResult | null;
+  setContent: (markdown: string) => void;
   addChild?: () => void;
   indent?: () => void;
   outdent?: () => void;
@@ -48,6 +57,7 @@ interface RichEditableProps {
   editable?: boolean;
   autoFocus?: boolean;
   focusAtEnd?: boolean;
+  focusRequest?: { seq: number; offset?: number | 'end' } | null;
   placeholder?: string;
   className?: string;
   style?: React.CSSProperties;
@@ -131,6 +141,17 @@ function restoreCleanCharRange(root: HTMLElement, start: number, end: number): R
     pos += len;
   }
 
+  if (!startNode && !endNode && start === 0 && end === 0) {
+    const range = document.createRange();
+    range.setStart(root, 0);
+    range.collapse(true);
+    const sel = window.getSelection();
+    if (sel) {
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    return range;
+  }
   if (!startNode && lastTextNode) {
     startNode = lastTextNode;
     startOff = lastTextNode.textContent?.length ?? 0;
@@ -346,6 +367,7 @@ export const RichEditable: React.FC<RichEditableProps> = ({
   editable = true,
   autoFocus = false,
   focusAtEnd = true,
+  focusRequest,
   placeholder = '输入内容…',
   className = '',
   style,
@@ -589,15 +611,95 @@ export const RichEditable: React.FC<RichEditableProps> = ({
       }
 
       if (action.type === 'insertTag') {
-        const tagText = '#标签';
+        if (action.tag !== undefined) {
+          const cleanTag = action.tag.replace(/^#+/, '').trim();
+          if (!cleanTag) {
+            return { nextMarkdown: lastSerializedRef.current };
+          }
+          const tagText = `#${cleanTag}`;
+          const tagSpan = document.createElement('span');
+          tagSpan.className = 'fmt-tag';
+          tagSpan.textContent = tagText;
+          const spaceNode = document.createTextNode(' ');
+          const insertRange = range.cloneRange();
+          insertRange.collapse(false);
+          insertRange.insertNode(spaceNode);
+          insertRange.insertNode(tagSpan);
+          pruneEmptyFormatTags(root);
+          root.normalize();
+          const afterOffset = cleanEnd + tagText.length + 1;
+          keepSelectionAlive(afterOffset, afterOffset);
+          const md = commitNow();
+          return { nextMarkdown: md };
+        }
+
+        if (!hasSelection) {
+          return { nextMarkdown: lastSerializedRef.current, noSelection: true };
+        }
+
+        const selectedClean = range.toString();
+        const tagAncestor = findMatchingAncestor(range.commonAncestorContainer, root, '.fmt-tag');
+        if (tagAncestor) {
+          const rawTag = tagAncestor.textContent ?? '';
+          const unwrapped = rawTag.replace(/^#/, '');
+          const tagStart = getCleanOffset(root, tagAncestor, 0);
+          const removedChars = rawTag.length - unwrapped.length;
+          tagAncestor.parentNode?.replaceChild(document.createTextNode(unwrapped), tagAncestor);
+          pruneEmptyFormatTags(root);
+          root.normalize();
+          const nextStart = Math.max(tagStart, cleanStart - (cleanStart > tagStart ? removedChars : 0));
+          const nextEnd = Math.max(nextStart, cleanEnd - removedChars);
+          keepSelectionAlive(nextStart, nextEnd);
+          const md = commitNow();
+          return { nextMarkdown: md };
+        }
+
+        const intersectingTags = getIntersectingElements(root, range, '.fmt-tag');
+        if (intersectingTags.length > 0) {
+          let totalRemoved = 0;
+          for (const tagEl of intersectingTags) {
+            const rawTag = tagEl.textContent ?? '';
+            const unwrapped = rawTag.replace(/^#/, '');
+            totalRemoved += rawTag.length - unwrapped.length;
+            tagEl.parentNode?.replaceChild(document.createTextNode(unwrapped), tagEl);
+          }
+          pruneEmptyFormatTags(root);
+          root.normalize();
+          keepSelectionAlive(cleanStart, Math.max(cleanStart, cleanEnd - totalRemoved));
+          const md = commitNow();
+          return { nextMarkdown: md };
+        }
+
+        if (selectedClean.trimStart().startsWith('#')) {
+          const unwrapped = selectedClean.replace(/^(\s*)#/, '$1');
+          range.deleteContents();
+          range.insertNode(document.createTextNode(unwrapped));
+          pruneEmptyFormatTags(root);
+          root.normalize();
+          keepSelectionAlive(cleanStart, cleanStart + unwrapped.length);
+          const md = commitNow();
+          return { nextMarkdown: md };
+        }
+
+        const cleanedWord = selectedClean.replace(/^#+/, '').trim();
+        if (!cleanedWord) {
+          return { nextMarkdown: lastSerializedRef.current };
+        }
+        const lead = selectedClean.match(/^\s*/)?.[0] ?? '';
+        const trail = selectedClean.match(/\s*$/)?.[0] ?? '';
+        const tagText = `#${cleanedWord}`;
         const tagSpan = document.createElement('span');
         tagSpan.className = 'fmt-tag';
         tagSpan.textContent = tagText;
+
         range.deleteContents();
+        if (trail) range.insertNode(document.createTextNode(trail));
         range.insertNode(tagSpan);
+        if (lead) range.insertNode(document.createTextNode(lead));
         pruneEmptyFormatTags(root);
         root.normalize();
-        keepSelectionAlive(cleanStart, cleanStart + tagText.length);
+        const selStart = cleanStart + lead.length;
+        keepSelectionAlive(selStart, selStart + tagText.length);
         const md = commitNow();
         return { nextMarkdown: md };
       }
@@ -846,6 +948,64 @@ export const RichEditable: React.FC<RichEditableProps> = ({
         end: cleanEnd,
       };
     },
+    splitAtCaret: () => {
+      const root = elRef.current;
+      if (!root || !root.isConnected) return null;
+      let range: Range | null = null;
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0) {
+        const r = sel.getRangeAt(0);
+        if (root.contains(r.commonAncestorContainer)) {
+          range = r.cloneRange();
+        }
+      }
+      if (!range && savedRangeRef.current && root.contains(savedRangeRef.current.commonAncestorContainer)) {
+        range = savedRangeRef.current.cloneRange();
+      }
+      if (!range && savedOffsetsRef.current) {
+        range = restoreCleanCharRange(root, savedOffsetsRef.current.start, savedOffsetsRef.current.end);
+      }
+      if (!range) return null;
+
+      const cleanStart = getCleanOffset(root, range.startContainer, range.startOffset);
+      const cleanEnd = getCleanOffset(root, range.endContainer, range.endOffset);
+      const totalLen = root.textContent?.length ?? 0;
+
+      const beforeRange = document.createRange();
+      beforeRange.setStart(root, 0);
+      beforeRange.setEnd(range.startContainer, range.startOffset);
+      const beforeDiv = document.createElement('div');
+      beforeDiv.appendChild(beforeRange.cloneContents());
+      pruneEmptyFormatTags(beforeDiv);
+      const hasBrBefore = Boolean(beforeDiv.querySelector('br'));
+      const beforeMarkdown = htmlToInlineMarkdown(beforeDiv);
+
+      const afterRange = document.createRange();
+      afterRange.setStart(range.endContainer, range.endOffset);
+      afterRange.setEnd(root, root.childNodes.length);
+      const afterDiv = document.createElement('div');
+      afterDiv.appendChild(afterRange.cloneContents());
+      pruneEmptyFormatTags(afterDiv);
+      const hasBrAfter = Boolean(afterDiv.querySelector('br'));
+      const afterMarkdown = htmlToInlineMarkdown(afterDiv);
+
+      return {
+        beforeMarkdown,
+        afterMarkdown,
+        isAtStart: range.collapsed && cleanStart === 0 && !hasBrBefore,
+        isAtEnd: range.collapsed && cleanEnd === totalLen && !hasBrAfter,
+      };
+    },
+    setContent: (markdown: string) => {
+      const el = elRef.current;
+      if (!el) return;
+      if (flushTimerRef.current) {
+        window.clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
+      el.innerHTML = inlineTokensToHtml(markdown);
+      lastSerializedRef.current = markdown;
+    },
     addChild: () => actionsRef.current?.addChild?.(),
     indent: () => actionsRef.current?.indent?.(),
     outdent: () => actionsRef.current?.outdent?.(),
@@ -896,6 +1056,14 @@ export const RichEditable: React.FC<RichEditableProps> = ({
         sel?.removeAllRanges();
         sel?.addRange(range);
         savedRangeRef.current = range.cloneRange();
+        const len = el.textContent?.length ?? 0;
+        savedOffsetsRef.current = { start: len, end: len };
+      } else {
+        const restored = restoreCleanCharRange(el, 0, 0);
+        if (restored) {
+          savedRangeRef.current = restored.cloneRange();
+        }
+        savedOffsetsRef.current = { start: 0, end: 0 };
       }
       onRegisterEditor?.(handle);
     }
@@ -906,6 +1074,35 @@ export const RichEditable: React.FC<RichEditableProps> = ({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, editable, autoFocus]);
+
+  useEffect(() => {
+    if (!focusRequest || !editable || !elRef.current) return;
+    const el = elRef.current;
+    const rafId = requestAnimationFrame(() => {
+      if (!el.isConnected) return;
+      el.focus({ preventScroll: true });
+      if (focusRequest.offset === 'end') {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        range.collapse(false);
+        const sel = window.getSelection();
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+        savedRangeRef.current = range.cloneRange();
+        const len = el.textContent?.length ?? 0;
+        savedOffsetsRef.current = { start: len, end: len };
+      } else if (typeof focusRequest.offset === 'number') {
+        const restored = restoreCleanCharRange(el, focusRequest.offset, focusRequest.offset);
+        if (restored) {
+          savedRangeRef.current = restored.cloneRange();
+        }
+        savedOffsetsRef.current = { start: focusRequest.offset, end: focusRequest.offset };
+      }
+      onRegisterEditor?.(createHandle(el));
+    });
+    return () => cancelAnimationFrame(rafId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusRequest?.seq]);
 
   return (
     <div

@@ -27,6 +27,7 @@ interface OutlineTreeBlockProps {
   rootTitle?: string;
   editable?: boolean;
   hideUtilityBar?: boolean;
+  initialEditingId?: string;
   expandSignal?: number;
   collapseSignal?: number;
   onChangeItems?: (next: OutlineNode[]) => void;
@@ -59,6 +60,7 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
   rootTitle = '全部大纲',
   editable = false,
   hideUtilityBar = false,
+  initialEditingId,
   expandSignal = 0,
   collapseSignal = 0,
   onChangeItems,
@@ -72,7 +74,7 @@ export const OutlineTreeBlock: React.FC<OutlineTreeBlockProps> = ({
     totalNodes > 150 ? collectCollapsibleIds(items, 2) : new Set()
   );
   const [focusedRootId, setFocusedRootId] = useState<string | null>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(initialEditingId ?? null);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const noteInputRef = useRef<HTMLTextAreaElement | null>(null);
   const itemsRef = useRef(items);

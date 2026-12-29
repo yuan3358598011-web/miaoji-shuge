@@ -92,7 +92,7 @@ export type InlineFormatAction =
   | { type: 'indent' }
   | { type: 'outdent' }
   | { type: 'toggleTodo' }
-  | { type: 'insertTag' }
+  | { type: 'insertTag'; tag?: string }
   | { type: 'duplicateNode' }
   | { type: 'deleteNode' }
   | { type: 'undo' }
@@ -393,7 +393,7 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
             <button type="button" onClick={() => fire({ type: 'code' })} aria-label="行内代码" aria-pressed={activeFormats.code} title="行内代码或公式" className={iconBtnClass} style={activeStyle(activeFormats.code, 'var(--ink-secondary)')}>
               <Code size={16} />
             </button>
-            <button type="button" onClick={() => fire({ type: 'insertTag' })} aria-label="插入标签" title="插入 #标签" className={iconBtnClass} style={{ color: 'var(--ink-secondary)' }}>
+            <button type="button" data-tag-toolbar-trigger="true" onClick={() => fire({ type: 'insertTag' })} aria-label="插入标签" title="插入 #标签" className={iconBtnClass} style={{ color: 'var(--ink-secondary)' }}>
               <Hash size={16} />
             </button>
             <button
