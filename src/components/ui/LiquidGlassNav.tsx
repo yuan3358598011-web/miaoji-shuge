@@ -61,17 +61,16 @@ export const LiquidGlassNav: React.FC<LiquidGlassNavProps> = ({
       {/* Main 3-tab Liquid Glass capsule */}
       <nav
         aria-label="主导航"
-        className="liquid-glass pointer-events-auto relative flex items-center h-14 p-1.5 rounded-full shrink-0"
-        style={{ width: '258px' }}
+        className="liquid-glass pointer-events-auto relative flex items-center h-[52px] sm:h-14 p-[5px] rounded-full shrink-0"
       >
         {/* Sliding inner translucent droplet */}
         <span
           aria-hidden="true"
-          className="absolute top-1.5 bottom-1.5 left-1.5 rounded-full pointer-events-none"
+          className="absolute top-[5px] bottom-[5px] left-[5px] rounded-full pointer-events-none"
           style={{
-            width: '82px',
+            width: 'calc((100% - 10px) / 3)',
             background: 'var(--accent-soft)',
-            transform: `translateX(${activeIdx * 82}px)`,
+            transform: `translateX(${activeIdx * 100}%)`,
             transition: 'transform 500ms var(--ease-spring)',
           }}
         />
@@ -84,9 +83,8 @@ export const LiquidGlassNav: React.FC<LiquidGlassNavProps> = ({
               type="button"
               onClick={() => onSelectTab(id)}
               aria-current={isActive ? 'page' : undefined}
-              className="relative z-10 flex flex-col items-center justify-center h-full rounded-full cursor-pointer transition-colors duration-300 focus:outline-none focus-visible:ring-2"
+              className="relative z-10 flex flex-col items-center justify-center w-[70px] sm:w-[82px] h-full rounded-full cursor-pointer transition-colors duration-300 focus:outline-none focus-visible:ring-2"
               style={{
-                width: '82px',
                 color: isActive ? 'var(--accent)' : 'var(--ink-secondary)',
               }}
             >
@@ -115,7 +113,7 @@ export const LiquidGlassNav: React.FC<LiquidGlassNavProps> = ({
         onClick={onOrbAction}
         aria-label={orbAria}
         title={orbAria}
-        className="liquid-glass pointer-events-auto flex items-center justify-center gap-1.5 h-14 px-3.5 sm:px-4 rounded-full cursor-pointer active:scale-92 focus:outline-none focus-visible:ring-2 whitespace-nowrap shrink-0"
+        className="liquid-glass pointer-events-auto flex items-center justify-center gap-1.5 h-[52px] sm:h-14 px-3.5 sm:px-4 rounded-full cursor-pointer active:scale-92 focus:outline-none focus-visible:ring-2 whitespace-nowrap shrink-0"
         style={{ color: 'var(--accent)' }}
       >
         <span key={activeTab} className="animate-orb-morph flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0">

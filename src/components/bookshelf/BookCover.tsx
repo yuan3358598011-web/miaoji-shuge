@@ -50,14 +50,13 @@ export const BookCover: React.FC<BookCoverProps> = ({ book, customCoverUrl, size
           </span>
         </div>
       ) : (
-        <div className="w-full h-full flex flex-col justify-between p-3 relative">
+        <div className="w-full h-full flex flex-col justify-between p-2.5 sm:p-3.5 relative">
           {/* Subtle title placement matching classic Chinese editorial typography */}
-          <div className="pl-1.5 pt-3">
+          <div className="pl-1 sm:pl-1.5 pt-1.5 sm:pt-2.5">
             <div
-              className="font-serif-editorial font-semibold leading-snug line-clamp-3"
+              className="font-serif-editorial font-semibold leading-snug line-clamp-3 break-words text-[13px] sm:text-[14px]"
               style={{
                 color: tone.ink,
-                fontSize: '15px',
                 letterSpacing: '0.01em',
               }}
             >
@@ -65,7 +64,7 @@ export const BookCover: React.FC<BookCoverProps> = ({ book, customCoverUrl, size
             </div>
             {book.author && (
               <div
-                className="mt-2 truncate"
+                className="hidden sm:block mt-2 truncate"
                 style={{ color: tone.ink, opacity: 0.45, fontSize: '13px' }}
               >
                 {book.author}
@@ -74,7 +73,7 @@ export const BookCover: React.FC<BookCoverProps> = ({ book, customCoverUrl, size
           </div>
 
           <div
-            className="pl-1.5 flex items-center justify-between"
+            className="pl-1 sm:pl-1.5 flex items-center justify-between gap-1 whitespace-nowrap"
             style={{ color: tone.ink, opacity: 0.36, fontSize: '13px' }}
           >
             <span>{book.primaryFormat.toUpperCase()}</span>

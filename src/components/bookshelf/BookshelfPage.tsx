@@ -257,7 +257,7 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
         /* WeRead spacious paper book grid */
         <div
           key={`grid-${filter}-${tagFilter}`}
-          className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-x-5 gap-y-8"
+          className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-x-3.5 sm:gap-x-5 gap-y-6 sm:gap-y-8"
         >
           {filteredBooks.map((book, idx) => (
             <div
@@ -272,37 +272,45 @@ export const BookshelfPage: React.FC<BookshelfPageProps> = ({
               >
                 <BookCover book={book} customCoverUrl={coverUrls[book.id]} />
               </button>
-              <div className="mt-2.5 flex items-start justify-between gap-1">
+              <div className="mt-2.5 flex flex-col gap-0.5">
                 <button
                   type="button"
                   onClick={() => onOpenBook(book)}
-                  className="flex-1 min-w-0 p-0 bg-transparent border-0 text-left cursor-pointer"
+                  className="w-full p-0 bg-transparent border-0 text-left cursor-pointer"
                 >
                   <div
-                    className="font-medium truncate leading-snug"
+                    className="font-medium line-clamp-2 break-words leading-snug"
                     style={{ fontSize: '14px', color: 'var(--ink-primary)' }}
                   >
                     {book.title}
                   </div>
-                  <div
-                    className="mt-0.5 tabular-nums truncate"
-                    style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}
+                </button>
+                <div className="flex items-center justify-between gap-1">
+                  <button
+                    type="button"
+                    onClick={() => onOpenBook(book)}
+                    className="flex-1 min-w-0 p-0 bg-transparent border-0 text-left cursor-pointer"
                   >
-                    {book.highlightCount} 重点
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  aria-label={`${book.title} 更多操作`}
-                  onClick={() => {
-                    setTagDraft('');
-                    setActiveMenuBookId(book.id);
-                  }}
-                  className="w-7 h-7 rounded-full flex items-center justify-center bg-transparent border-0 cursor-pointer shrink-0 -mr-1"
-                  style={{ color: 'var(--ink-tertiary)' }}
-                >
-                  <DotsThree size={20} weight="bold" />
-                </button>
+                    <div
+                      className="tabular-nums truncate"
+                      style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}
+                    >
+                      {book.highlightCount} 重点
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`${book.title} 更多操作`}
+                    onClick={() => {
+                      setTagDraft('');
+                      setActiveMenuBookId(book.id);
+                    }}
+                    className="w-7 h-7 rounded-full flex items-center justify-center bg-transparent border-0 cursor-pointer shrink-0 -mr-1"
+                    style={{ color: 'var(--ink-tertiary)' }}
+                  >
+                    <DotsThree size={20} weight="bold" />
+                  </button>
+                </div>
               </div>
             </div>
           ))}

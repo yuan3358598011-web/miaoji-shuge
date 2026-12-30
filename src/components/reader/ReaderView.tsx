@@ -136,6 +136,56 @@ interface ReaderViewProps {
   onRecordStudySeconds: (bookId: string, mode: 'recite', seconds: number) => void;
 }
 
+const AutoSizeTableTextarea: React.FC<{
+  value: string;
+  onChange: (val: string) => void;
+  className?: string;
+  style?: React.CSSProperties;
+  ariaLabel?: string;
+}> = ({ value, onChange, className = '', style, ariaLabel }) => {
+  const ref = useRef<HTMLTextAreaElement | null>(null);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const syncHeight = () => {
+      el.style.height = 'auto';
+      el.style.height = `${el.scrollHeight}px`;
+    };
+    syncHeight();
+    if (typeof ResizeObserver === 'undefined') return;
+    let prevW = el.clientWidth;
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth !== prevW) {
+        prevW = el.clientWidth;
+        syncHeight();
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [value]);
+
+  return (
+    <textarea
+      ref={ref}
+      rows={1}
+      value={value}
+      aria-label={ariaLabel}
+      onChange={(e) => {
+        const el = e.currentTarget;
+        el.style.height = 'auto';
+        el.style.height = `${el.scrollHeight}px`;
+        onChange(el.value);
+      }}
+      className={`resize-none overflow-hidden whitespace-pre-wrap break-words leading-snug w-full bg-transparent border-0 outline-none p-0 ${className}`}
+      style={{
+        fieldSizing: 'content',
+        ...style,
+      } as React.CSSProperties}
+    />
+  );
+};
+
 const MathBlock: React.FC<{ latex: string }> = ({ latex }) => {
   const html = useMemo(() => {
     try {
@@ -1696,7 +1746,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     if (blk.type === 'table') {
       return (
         <div key={blk.id} className="my-6" onClick={(e) => e.stopPropagation()}>
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto no-scrollbar">
             <table
               className="w-full border-collapse"
               style={{
@@ -1710,22 +1760,21 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                   {blk.headers.map((h, ci) => (
                     <th
                       key={ci}
-                      className="px-3 py-2 text-left font-semibold whitespace-nowrap"
+                      className="min-w-[88px] sm:min-w-[110px] align-top px-3 py-2 text-left font-semibold whitespace-pre-wrap break-words"
                       style={{ borderBottom: '0.5px solid var(--hairline)', color: 'var(--ink-primary)' }}
                     >
                       {editMode ? (
-                        <input
-                          type="text"
+                        <AutoSizeTableTextarea
                           value={h}
-                          onChange={(e) => {
-                            const val = e.target.value;
+                          ariaLabel={`表头第 ${ci + 1} 列`}
+                          onChange={(val) => {
                             handleUpdateBlock(blk.id, (b) =>
                               b.type === 'table'
                                 ? { ...b, headers: b.headers.map((old, i) => (i === ci ? val : old)) }
                                 : b
                             );
                           }}
-                          className="w-full min-w-[64px] bg-transparent border-0 outline-none font-semibold p-0"
+                          className="font-semibold"
                           style={{ color: 'var(--ink-primary)', fontSize: '14px', fontFamily: 'inherit' }}
                         />
                       ) : (
@@ -1754,18 +1803,17 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                               return next;
                             });
                           }}
-                          className={`px-3 py-2 transition-colors duration-180 ${reciteMode ? 'cursor-pointer' : ''}`}
+                          className={`min-w-[88px] sm:min-w-[110px] align-top px-3 py-2 whitespace-pre-wrap break-words transition-colors duration-180 ${reciteMode ? 'cursor-pointer' : ''}`}
                           style={{
                             color: cellMasked ? 'transparent' : 'var(--ink-primary)',
                             background: cellMasked ? 'var(--cloze-bg)' : 'transparent',
                           }}
                         >
                           {editMode ? (
-                            <input
-                              type="text"
+                            <AutoSizeTableTextarea
                               value={cell}
-                              onChange={(e) => {
-                                const val = e.target.value;
+                              ariaLabel={`第 ${ri + 1} 行第 ${ci + 1} 列`}
+                              onChange={(val) => {
                                 handleUpdateBlock(blk.id, (b) =>
                                   b.type === 'table'
                                     ? {
@@ -1777,7 +1825,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                                     : b
                                 );
                               }}
-                              className="w-full min-w-[64px] bg-transparent border-0 outline-none p-0"
                               style={{ color: 'var(--ink-primary)', fontSize: '14px', fontFamily: 'inherit' }}
                             />
                           ) : (

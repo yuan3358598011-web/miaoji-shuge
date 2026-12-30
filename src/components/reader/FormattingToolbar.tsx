@@ -19,7 +19,7 @@ import {
   ArrowCounterClockwise,
   ArrowClockwise,
   LinkSimple,
-  CaretDown,
+  DotsThree,
   Cards,
   StackSimple,
   TreeStructure,
@@ -139,7 +139,8 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
   activeFormats = DEFAULT_ACTIVE_FORMATS,
 }) => {
   const [tableMenuOpen, setTableMenuOpen] = React.useState(false);
-  const [sizeMenuOpen, setSizeMenuOpen] = React.useState(false);
+  const [styleMenuOpen, setStyleMenuOpen] = React.useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = React.useState(false);
   const [tableRows, setTableRows] = React.useState(3);
   const [tableCols, setTableCols] = React.useState(3);
   const [activeHl, setActiveHl] = React.useState<HighlightSwatch>('amber');
@@ -147,7 +148,8 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
   React.useEffect(() => {
     if (!visible) {
       setTableMenuOpen(false);
-      setSizeMenuOpen(false);
+      setStyleMenuOpen(false);
+      setMoreMenuOpen(false);
     }
   }, [visible]);
 
@@ -171,7 +173,15 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
       : { background: 'transparent', color: fallbackColor };
 
   const structDisabled = !activeFormats.hasStructuralActions;
-  const activeTier = SIZE_TIERS.find((t) => t.id === activeFormats.size) ?? SIZE_TIERS[1];
+  const hasStyleActive =
+    styleMenuOpen ||
+    activeFormats.bold ||
+    activeFormats.italic ||
+    activeFormats.underline ||
+    activeFormats.strike ||
+    activeFormats.size !== 'base' ||
+    activeFormats.color !== 'default';
+  const activeSwatch = HIGHLIGHT_SWATCHES.find((s) => s.id === activeHl) ?? HIGHLIGHT_SWATCHES[0];
 
   return (
     <div
@@ -195,8 +205,124 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
             borderTop: '0.5px solid var(--hairline)',
           }}
         >
-          {/* Row 1: Rich text formatting & 5 discrete font-size tiers (compact pill on <sm) */}
-          <div className="flex items-center gap-0.5 px-1 h-8 overflow-x-auto no-scrollbar max-w-full">
+          {/* Mobile (<sm): Single crisp, zero-clipping high-frequency row */}
+          <div className="flex sm:hidden items-center justify-between gap-1 w-full px-2 h-9">
+            <button
+              type="button"
+              onClick={() => fire({ type: 'highlight', color: activeHl })}
+              aria-label="背景高亮并设为重点"
+              aria-pressed={activeFormats.highlight !== null}
+              title="背景高亮（同步为背诵重点）"
+              className="inline-flex items-center gap-1 px-2 h-7 rounded-full border-0 cursor-pointer shrink-0 font-medium whitespace-nowrap"
+              style={{
+                background: activeSwatch.bg,
+                borderBottom: `1.5px solid ${activeSwatch.line}`,
+                color: 'var(--ink-primary)',
+                fontSize: '13px',
+                boxShadow: activeFormats.highlight ? '0 0 0 1.5px var(--accent)' : 'none',
+              }}
+            >
+              <HighlighterCircle size={15} />
+              <span>高亮</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => fire({ type: 'makeCard' })}
+              aria-label="制卡"
+              title="选词生成挖空闪卡 (Ctrl+Shift+K)"
+              className="inline-flex items-center gap-1 px-2 h-7 rounded-full border-0 cursor-pointer shrink-0 font-medium whitespace-nowrap"
+              style={{
+                background: activeFormats.hasSelection ? 'var(--accent-soft)' : 'var(--bg-subtle)',
+                color: activeFormats.hasSelection ? 'var(--accent)' : 'var(--ink-primary)',
+                fontSize: '13px',
+              }}
+            >
+              <Cards size={15} />
+              <span>制卡</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                markToolbarTap();
+                setStyleMenuOpen((v) => !v);
+                setMoreMenuOpen(false);
+                setTableMenuOpen(false);
+              }}
+              aria-label="样式与字号"
+              aria-expanded={styleMenuOpen}
+              title="字体样式、字号与颜色"
+              className="inline-flex items-center justify-center px-2 h-7 rounded-full border-0 cursor-pointer shrink-0 font-semibold whitespace-nowrap"
+              style={{
+                fontSize: '13px',
+                background: hasStyleActive ? 'var(--accent-soft)' : 'var(--bg-subtle)',
+                color: hasStyleActive ? 'var(--accent)' : 'var(--ink-primary)',
+              }}
+            >
+              Aa
+            </button>
+
+            <button
+              type="button"
+              onClick={() => fire({ type: 'insertOutline' })}
+              aria-label="插入分点大纲"
+              title="在光标处插入多级分点大纲"
+              className={iconBtnClass}
+              style={{ color: 'var(--ink-secondary)' }}
+            >
+              <TreeStructure size={16} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                markToolbarTap();
+                setTableMenuOpen((v) => !v);
+                setStyleMenuOpen(false);
+                setMoreMenuOpen(false);
+              }}
+              aria-label="插入表格"
+              aria-expanded={tableMenuOpen}
+              title="插入表格"
+              className={iconBtnClass}
+              style={activeStyle(tableMenuOpen, 'var(--ink-secondary)')}
+            >
+              <TableIcon size={16} />
+            </button>
+
+            <button
+              type="button"
+              disabled={structDisabled}
+              onClick={() => fire({ type: 'undo' })}
+              aria-label="撤销"
+              title={structDisabled ? '仅大纲节点支持' : '撤销 (Ctrl+Z)'}
+              className={iconBtnClass}
+              style={{ color: 'var(--ink-secondary)' }}
+            >
+              <ArrowCounterClockwise size={16} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                markToolbarTap();
+                setMoreMenuOpen((v) => !v);
+                setStyleMenuOpen(false);
+                setTableMenuOpen(false);
+              }}
+              aria-label="更多操作"
+              aria-expanded={moreMenuOpen}
+              title="更多编辑操作"
+              className={iconBtnClass}
+              style={activeStyle(moreMenuOpen, 'var(--ink-secondary)')}
+            >
+              <DotsThree size={18} weight="bold" />
+            </button>
+          </div>
+
+          {/* Desktop/Tablet (>=sm) Row 1: Rich text formatting & 5 discrete font-size tiers */}
+          <div className="hidden sm:flex items-center gap-0.5 px-1 h-8 overflow-x-auto no-scrollbar max-w-full">
             <button type="button" onClick={() => fire({ type: 'bold' })} aria-label="加粗" aria-pressed={activeFormats.bold} title="加粗" className={iconBtnClass} style={activeStyle(activeFormats.bold)}>
               <TextB size={16} weight="bold" />
             </button>
@@ -210,32 +336,9 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
               <TextStrikethrough size={16} />
             </button>
 
-            <span className="w-px h-3.5 mx-0.5 sm:mx-1 shrink-0" style={{ background: 'var(--hairline)' }} />
+            <span className="w-px h-3.5 mx-1 shrink-0" style={{ background: 'var(--hairline)' }} />
 
-            {/* Mobile (<sm): compact single trigger pill */}
-            <button
-              type="button"
-              onClick={() => {
-                markToolbarTap();
-                setSizeMenuOpen((v) => !v);
-                setTableMenuOpen(false);
-              }}
-              aria-label={`字号：${activeTier.label}`}
-              aria-expanded={sizeMenuOpen}
-              title={activeTier.label}
-              className="sm:hidden inline-flex items-center gap-0.5 px-2 h-7 rounded-full border-0 cursor-pointer shrink-0 font-medium whitespace-nowrap"
-              style={{
-                fontSize: '13px',
-                background: sizeMenuOpen || activeFormats.size !== 'base' ? 'var(--accent-soft)' : 'var(--bg-subtle)',
-                color: sizeMenuOpen || activeFormats.size !== 'base' ? 'var(--accent)' : 'var(--ink-secondary)',
-              }}
-            >
-              <span>{activeTier.shortLabel}</span>
-              <CaretDown size={12} weight="bold" />
-            </button>
-
-            {/* Desktop/Tablet (>=sm): 5 discrete inline size tier buttons */}
-            <div className="hidden sm:flex items-center gap-0.5 shrink-0" role="group" aria-label="字号档位">
+            <div className="flex items-center gap-0.5 shrink-0" role="group" aria-label="字号档位">
               {SIZE_TIERS.map((tier) => {
                 const isActive = activeFormats.size === tier.id;
                 return (
@@ -260,7 +363,7 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
               })}
             </div>
 
-            <span className="w-px h-3.5 mx-0.5 sm:mx-1 shrink-0" style={{ background: 'var(--hairline)' }} />
+            <span className="w-px h-3.5 mx-1 shrink-0" style={{ background: 'var(--hairline)' }} />
 
             {COLOR_DOTS.map((c) => {
               const isActive = activeFormats.color === c.id;
@@ -286,7 +389,7 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
               );
             })}
 
-            <span className="w-px h-3.5 mx-0.5 sm:mx-1 shrink-0" style={{ background: 'var(--hairline)' }} />
+            <span className="w-px h-3.5 mx-1 shrink-0" style={{ background: 'var(--hairline)' }} />
 
             <button
               type="button"
@@ -296,8 +399,8 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
               title="背景高亮（同步为背诵重点）"
               className="inline-flex items-center gap-1 px-2 h-7 rounded-full border-0 cursor-pointer shrink-0 font-medium whitespace-nowrap"
               style={{
-                background: HIGHLIGHT_SWATCHES.find((s) => s.id === activeHl)?.bg ?? 'var(--hl-swatch-amber-bg)',
-                borderBottom: `1.5px solid ${HIGHLIGHT_SWATCHES.find((s) => s.id === activeHl)?.line ?? 'var(--hl-swatch-amber-line)'}`,
+                background: activeSwatch.bg,
+                borderBottom: `1.5px solid ${activeSwatch.line}`,
                 color: 'var(--ink-primary)',
                 fontSize: '13px',
                 boxShadow: activeFormats.highlight ? '0 0 0 1.5px var(--accent)' : 'none',
@@ -335,7 +438,7 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
               })}
             </div>
 
-            <span className="w-px h-3.5 mx-0.5 sm:mx-1 shrink-0" style={{ background: 'var(--hairline)' }} />
+            <span className="w-px h-3.5 mx-1 shrink-0" style={{ background: 'var(--hairline)' }} />
 
             <button
               type="button"
@@ -358,8 +461,8 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
             </button>
           </div>
 
-          {/* Row 2: Outline node & block actions (all wired through fire() to preserve selection/focus) */}
-          <div className="flex items-center gap-0.5 px-1 h-8 overflow-x-auto no-scrollbar max-w-full">
+          {/* Desktop/Tablet (>=sm) Row 2: Outline node & block actions */}
+          <div className="hidden sm:flex items-center gap-0.5 px-1 h-8 overflow-x-auto no-scrollbar max-w-full">
             <button type="button" disabled={structDisabled} onClick={() => fire({ type: 'addChild' })} aria-label="添加子节点" title={structDisabled ? '仅大纲节点支持' : '添加子节点 (Ctrl+Enter)'} className={iconBtnClass} style={{ color: 'var(--accent)' }}>
               <Plus size={16} weight="bold" />
             </button>
@@ -383,7 +486,8 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
               onClick={() => {
                 markToolbarTap();
                 setTableMenuOpen((v) => !v);
-                setSizeMenuOpen(false);
+                setStyleMenuOpen(false);
+                setMoreMenuOpen(false);
               }}
               aria-label="插入表格"
               title="插入表格"
@@ -450,41 +554,181 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
             </button>
           </div>
 
-          {sizeMenuOpen && (
+          {/* Mobile (<sm): Expandable Aa Style Panel */}
+          {styleMenuOpen && (
             <div
               role="group"
-              aria-label="选择字号档位"
-              className="sm:hidden flex items-center gap-1 px-2 py-1 mb-1 rounded-full animate-pop-in"
-              style={{
-                background: 'var(--bg-subtle)',
-                border: '1px solid var(--hairline)',
-                fontSize: '13px',
-              }}
+              aria-label="字体样式面板"
+              className="sm:hidden w-full py-1.5 px-2 space-y-1.5 animate-pop-in"
+              style={{ borderTop: '0.5px solid var(--hairline)' }}
             >
-              {SIZE_TIERS.map((tier) => {
-                const isActive = activeFormats.size === tier.id;
-                return (
-                  <button
-                    key={tier.id}
-                    type="button"
-                    onClick={() => {
-                      fire({ type: 'size', size: tier.id });
-                      setSizeMenuOpen(false);
-                    }}
-                    aria-label={tier.label}
-                    aria-pressed={isActive}
-                    className="px-2.5 h-7 rounded-full border-0 cursor-pointer shrink-0 font-medium whitespace-nowrap"
-                    style={{
-                      fontSize: '13px',
-                      background: isActive ? 'var(--accent-soft)' : 'transparent',
-                      color: isActive ? 'var(--accent)' : 'var(--ink-secondary)',
-                      fontWeight: isActive ? 600 : 500,
-                    }}
-                  >
-                    {tier.shortLabel}
-                  </button>
-                );
-              })}
+              <div className="flex items-center justify-center gap-1">
+                {SIZE_TIERS.map((tier) => {
+                  const isActive = activeFormats.size === tier.id;
+                  return (
+                    <button
+                      key={tier.id}
+                      type="button"
+                      onClick={() => fire({ type: 'size', size: tier.id })}
+                      aria-label={tier.label}
+                      aria-pressed={isActive}
+                      className="px-2.5 h-7 rounded-full border-0 cursor-pointer shrink-0 font-medium whitespace-nowrap"
+                      style={{
+                        fontSize: '13px',
+                        background: isActive ? 'var(--accent-soft)' : 'transparent',
+                        color: isActive ? 'var(--accent)' : 'var(--ink-secondary)',
+                        fontWeight: isActive ? 600 : 500,
+                      }}
+                    >
+                      {tier.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-center gap-0.5">
+                <button type="button" onClick={() => fire({ type: 'bold' })} aria-label="加粗" aria-pressed={activeFormats.bold} title="加粗" className="w-7 h-7 rounded-full border-0 bg-transparent cursor-pointer flex items-center justify-center shrink-0" style={activeStyle(activeFormats.bold)}>
+                  <TextB size={15} weight="bold" />
+                </button>
+                <button type="button" onClick={() => fire({ type: 'italic' })} aria-label="斜体" aria-pressed={activeFormats.italic} title="斜体" className="w-7 h-7 rounded-full border-0 bg-transparent cursor-pointer flex items-center justify-center shrink-0" style={activeStyle(activeFormats.italic)}>
+                  <TextItalic size={15} />
+                </button>
+                <button type="button" onClick={() => fire({ type: 'underline' })} aria-label="下划线" aria-pressed={activeFormats.underline} title="下划线" className="w-7 h-7 rounded-full border-0 bg-transparent cursor-pointer flex items-center justify-center shrink-0" style={activeStyle(activeFormats.underline)}>
+                  <TextUnderline size={15} />
+                </button>
+                <button type="button" onClick={() => fire({ type: 'strike' })} aria-label="删除线" aria-pressed={activeFormats.strike} title="删除线" className="w-7 h-7 rounded-full border-0 bg-transparent cursor-pointer flex items-center justify-center shrink-0" style={activeStyle(activeFormats.strike)}>
+                  <TextStrikethrough size={15} />
+                </button>
+
+                <span className="w-px h-3.5 mx-0.5 shrink-0" style={{ background: 'var(--hairline)' }} />
+
+                {COLOR_DOTS.map((c) => {
+                  const isActive = activeFormats.color === c.id;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => fire({ type: 'color', color: c.id })}
+                      aria-label={`文字颜色 ${c.label}`}
+                      aria-pressed={isActive}
+                      title={`文字色：${c.label}`}
+                      className="w-[22px] h-7 rounded-full border-0 bg-transparent cursor-pointer flex items-center justify-center shrink-0"
+                    >
+                      <span
+                        className="w-3.5 h-3.5 rounded-full block"
+                        style={{
+                          background: c.color,
+                          border: '1px solid var(--hairline)',
+                          boxShadow: isActive ? '0 0 0 2px var(--accent)' : 'none',
+                        }}
+                      />
+                    </button>
+                  );
+                })}
+
+                <span className="w-px h-3.5 mx-0.5 shrink-0" style={{ background: 'var(--hairline)' }} />
+
+                {HIGHLIGHT_SWATCHES.map((s) => {
+                  const selected = activeHl === s.id;
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveHl(s.id);
+                        fire({ type: 'highlight', color: s.id });
+                      }}
+                      aria-label={s.label}
+                      aria-pressed={activeFormats.highlight === s.id}
+                      title={s.label}
+                      className="w-[22px] h-7 rounded-full border-0 bg-transparent cursor-pointer flex items-center justify-center shrink-0"
+                    >
+                      <span
+                        className="w-3.5 h-3.5 rounded-sm block"
+                        style={{
+                          background: s.bg,
+                          borderBottom: `2px solid ${s.line}`,
+                          boxShadow: selected ? '0 0 0 1.5px var(--ink-primary)' : '0 0 0 0.5px var(--hairline)',
+                        }}
+                      />
+                    </button>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  onClick={() => fire({ type: 'clearFormat' })}
+                  aria-label="清除格式"
+                  title="清除选中文本或当前节点格式"
+                  className="w-7 h-7 rounded-full border-0 bg-transparent cursor-pointer flex items-center justify-center shrink-0"
+                  style={{ color: 'var(--ink-secondary)' }}
+                >
+                  <Eraser size={15} />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Mobile (<sm): Expandable 更多 Panel */}
+          {moreMenuOpen && (
+            <div
+              role="group"
+              aria-label="更多编辑操作面板"
+              className="sm:hidden flex flex-wrap items-center justify-center gap-1 w-full py-1.5 px-2 animate-pop-in"
+              style={{ borderTop: '0.5px solid var(--hairline)' }}
+            >
+              <button type="button" disabled={structDisabled} onClick={() => fire({ type: 'addChild' })} aria-label="添加子节点" title={structDisabled ? '仅大纲节点支持' : '添加子节点 (Ctrl+Enter)'} className={iconBtnClass} style={{ color: 'var(--accent)' }}>
+                <Plus size={16} weight="bold" />
+              </button>
+              <button type="button" disabled={structDisabled} onClick={() => fire({ type: 'indent' })} aria-label="缩进" title={structDisabled ? '仅大纲节点支持' : '缩进为子节点 (Tab)'} className={iconBtnClass} style={{ color: 'var(--ink-secondary)' }}>
+                <ArrowElbowDownRight size={16} />
+              </button>
+              <button type="button" disabled={structDisabled} onClick={() => fire({ type: 'outdent' })} aria-label="提升" title={structDisabled ? '仅大纲节点支持' : '提升层级 (Shift+Tab)'} className={iconBtnClass} style={{ color: 'var(--ink-secondary)' }}>
+                <ArrowBendUpLeft size={16} />
+              </button>
+              <button type="button" disabled={structDisabled} onClick={() => fire({ type: 'toggleNote' })} aria-label="备注" title={structDisabled ? '仅大纲节点支持' : '添加或编辑备注'} className={iconBtnClass} style={{ color: 'var(--ink-secondary)' }}>
+                <NotePencil size={16} />
+              </button>
+              <button type="button" disabled={structDisabled} onClick={() => fire({ type: 'toggleTodo' })} aria-label="待办" title={structDisabled ? '仅大纲节点支持' : '切换待办复选框'} className={iconBtnClass} style={{ color: 'var(--ink-secondary)' }}>
+                <CheckSquare size={16} />
+              </button>
+              <button type="button" onClick={() => fire({ type: 'code' })} aria-label="行内代码" aria-pressed={activeFormats.code} title="行内代码或公式" className={iconBtnClass} style={activeStyle(activeFormats.code, 'var(--ink-secondary)')}>
+                <Code size={16} />
+              </button>
+              <button type="button" data-tag-toolbar-trigger="true" onClick={() => fire({ type: 'insertTag' })} aria-label="插入标签" title="插入 #标签" className={iconBtnClass} style={{ color: 'var(--ink-secondary)' }}>
+                <Hash size={16} />
+              </button>
+              <button
+                type="button"
+                data-link-toolbar-trigger="true"
+                onClick={() => fire({ type: 'wikilink' })}
+                aria-label="插入链接"
+                aria-pressed={activeFormats.wikilink}
+                title="添加站内笔记或网页链接"
+                className={iconBtnClass}
+                style={activeStyle(activeFormats.wikilink, 'var(--fmt-link)')}
+              >
+                <LinkSimple size={16} />
+              </button>
+              <button
+                type="button"
+                onClick={() => fire({ type: 'makeMultiClozeCard' })}
+                aria-label="本段多空合并制卡"
+                title="将本段所有高亮合并为 1 张多空闪卡"
+                className={iconBtnClass}
+                style={{ color: 'var(--accent)' }}
+              >
+                <StackSimple size={15} />
+              </button>
+              <button type="button" disabled={structDisabled} onClick={() => fire({ type: 'duplicateNode' })} aria-label="复制节点" title={structDisabled ? '仅大纲节点支持' : '复制节点 (Ctrl+D)'} className={iconBtnClass} style={{ color: 'var(--ink-secondary)' }}>
+                <Copy size={15} />
+              </button>
+              <button type="button" disabled={structDisabled} onClick={() => fire({ type: 'deleteNode' })} aria-label="删除节点" title={structDisabled ? '仅大纲节点支持' : '删除当前节点'} className={iconBtnClass} style={{ color: 'var(--danger)' }}>
+                <Trash size={15} />
+              </button>
+              <button type="button" disabled={structDisabled} onClick={() => fire({ type: 'redo' })} aria-label="重做" title={structDisabled ? '仅大纲节点支持' : '重做 (Ctrl+Shift+Z)'} className={iconBtnClass} style={{ color: 'var(--ink-secondary)' }}>
+                <ArrowClockwise size={15} />
+              </button>
             </div>
           )}
 
@@ -503,7 +747,10 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
               </span>
               <button
                 type="button"
-                onClick={() => setTableRows((r) => Math.min(10, r + 1))}
+                onClick={() => {
+                  markToolbarTap();
+                  setTableRows((r) => Math.min(10, r + 1));
+                }}
                 className="inline-flex items-center gap-0.5 h-7 px-2 rounded-full border-0 cursor-pointer"
                 style={{ background: 'var(--bg-surface)', color: 'var(--ink-primary)', fontSize: '13px' }}
               >
@@ -512,7 +759,10 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setTableCols((c) => Math.min(8, c + 1))}
+                onClick={() => {
+                  markToolbarTap();
+                  setTableCols((c) => Math.min(8, c + 1));
+                }}
                 className="inline-flex items-center gap-0.5 h-7 px-2 rounded-full border-0 cursor-pointer"
                 style={{ background: 'var(--bg-surface)', color: 'var(--ink-primary)', fontSize: '13px' }}
               >
@@ -522,7 +772,7 @@ export const FormattingToolbar: React.FC<FormattingToolbarProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  onAction({ type: 'insertTable', rows: tableRows, cols: tableCols });
+                  fire({ type: 'insertTable', rows: tableRows, cols: tableCols });
                   setTableMenuOpen(false);
                 }}
                 className="h-7 px-3 rounded-full border-0 cursor-pointer font-medium"
